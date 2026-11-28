@@ -32,7 +32,7 @@ class ScriptedLlm implements LlmPort {
 class NoopSandbox implements SandboxPort {
   readonly writes: string[] = [];
   async start(): Promise<void> {}
-  async exec(): Promise<ExecResult> {
+  async exec(_command?: string): Promise<ExecResult> {
     return { stdout: 'ok', stderr: '', exitCode: 0 };
   }
   async writeFile(path: string): Promise<void> {
@@ -299,4 +299,110 @@ test('sin siembra no hay barandilla: es el comportamiento de antes', async () =>
   ).run('tarea', onEvent);
 
   assert.deepEqual(sandbox.writes, ['/workspace/package.json']);
+});
+
+// ─── Roles (fase 4a, ADR 0022) ──────────────────────────────────────────────
+
+import { REVIEWER } from './roles.js';
+
+function roleCall(name: string, args: Record<string, unknown> = {}): LlmResponse {
+  return {
+    text: null,
+    toolCalls: [{ id: `c-${name}`, name, arguments: args }],
+    stopReason: 'tool_calls',
+    usage: { input: 10, output: 5 },
+  };
+}
+
+/** Un sandbox que anota cada comando y contesta lo que el test quiere. */
+class RecordingSandbox extends NoopSandbox {
+  readonly commands: string[] = [];
+  constructor(private readonly answer: (cmd: string) => ExecResult = () => ({ stdout: 'ok', stderr: '', exitCode: 0 })) {
+    super();
+  }
+  override async exec(command: string): Promise<ExecResult> {
+    this.commands.push(command);
+    return this.answer(command);
+  }
+}
+
+test('el Reviewer no recibe bash ni write_file: no puede escribir', async () => {
+  const offered: string[][] = [];
+  const llm: LlmPort = {
+    modelName: 'spy',
+    async complete({ tools }) {
+      offered.push(tools.map((t) => t.name));
+      return roleCall('submit_review', { verdict: 'approve', summary: 'bien' });
+    },
+  };
+  await new AgentRunner(llm, new NoopSandbox()).run('revisa', () => {}, { role: REVIEWER });
+
+  assert.deepEqual(offered[0], ['read_file', 'show_diff', 'run_tests', 'submit_review']);
+});
+
+test('submit_review cierra el turno y devuelve el veredicto como salida', async () => {
+  const llm = new ScriptedLlm([
+    roleCall('run_tests'),
+    roleCall('submit_review', { verdict: 'request_changes', summary: 's', comments: [{ comment: 'c' }] }),
+    tool('no deberia llegar'),
+  ]);
+  const { events, onEvent } = collect();
+
+  const r = await new AgentRunner(llm, new RecordingSandbox()).run('revisa', onEvent, { role: REVIEWER });
+
+  assert.equal(r.reason, 'completed');
+  assert.equal(r.iterations, 2);
+  assert.deepEqual(r.output, { verdict: 'request_changes', summary: 's', comments: [{ comment: 'c' }] });
+  assert.equal(llm.calls, 2);
+  assert.equal(events.at(-1)?.type, 'done');
+});
+
+test('si el Reviewer termina sin submit_review, la salida es null', async () => {
+  const r = await new AgentRunner(new ScriptedLlm([done('me parece bien')]), new NoopSandbox()).run(
+    'revisa',
+    () => {},
+    { role: REVIEWER },
+  );
+  assert.equal(r.output, null);
+});
+
+test('un Reviewer que igual pide bash no lo ejecuta', async () => {
+  const sandbox = new RecordingSandbox();
+  const llm = new ScriptedLlm([tool('rm -rf /workspace'), roleCall('submit_review', { verdict: 'approve', summary: 'x' })]);
+  const { events, onEvent } = collect();
+
+  await new AgentRunner(llm, sandbox).run('revisa', onEvent, { role: REVIEWER });
+
+  assert.deepEqual(sandbox.commands, []);
+  const result = events.find((e) => e.type === 'tool_result');
+  assert.ok(result && result.type === 'tool_result' && !result.ok);
+  assert.match(result.preview, /no esta disponible para el rol reviewer/);
+});
+
+test('show_diff compara contra la copia original, con la ruta entre comillas', async () => {
+  const sandbox = new RecordingSandbox(() => ({ stdout: '+nueva linea', stderr: '', exitCode: 1 }));
+  const llm = new ScriptedLlm([
+    roleCall('show_diff', { path: "/workspace/src/it's.js" }),
+    roleCall('submit_review', { verdict: 'approve', summary: 'x' }),
+  ]);
+  const { events, onEvent } = collect();
+
+  await new AgentRunner(llm, sandbox).run('revisa', onEvent, { role: REVIEWER });
+
+  assert.equal(
+    sandbox.commands[0],
+    String.raw`diff -uN -- '/opt/.seed-original/src/it'\''s.js' '/workspace/src/it'\''s.js'`,
+  );
+  const result = events.find((e) => e.type === 'tool_result');
+  assert.ok(result && result.type === 'tool_result' && result.ok, 'diff sale 1 con diferencias y no es error');
+});
+
+test('show_diff no sale del workspace', async () => {
+  const sandbox = new RecordingSandbox();
+  const llm = new ScriptedLlm([
+    roleCall('show_diff', { path: '/etc/passwd' }),
+    roleCall('submit_review', { verdict: 'approve', summary: 'x' }),
+  ]);
+  await new AgentRunner(llm, sandbox).run('revisa', () => {}, { role: REVIEWER });
+  assert.deepEqual(sandbox.commands, []);
 });

@@ -57,6 +57,22 @@ export function buildPullRequestBody(input: PullRequestBodyInput): string {
     for (const path of deleted) lines.push(`- \`${path}\``);
   }
 
+  const reviews = reviewsOf(events);
+  if (reviews.length > 0) {
+    // El Reviewer opina; el veredicto es de CI (ADR 0007). Va en el PR para
+    // que el humano que lo mira sepa que ya hubo una revision, y que dijo.
+    lines.push('', '### Revisión', '');
+    for (const r of reviews) {
+      const label = r.missing
+        ? 'sin revisión (el Reviewer no entregó veredicto)'
+        : r.verdict === 'approve'
+          ? 'aprobado'
+          : 'pidió cambios';
+      lines.push(`- Ronda ${r.round}: ${label}${r.summary && !r.missing ? ` — ${flat(r.summary, 200)}` : ''}`);
+      for (const c of r.comments) lines.push(`  - ${c.path ? `\`${c.path}\`: ` : ''}${flat(c.comment, 300)}`);
+    }
+  }
+
   if (skipped.length > 0) {
     // Un PR incompleto sin explicacion es peor que uno que dice que falta.
     lines.push('', '### Quedó afuera del rescate', '');
@@ -100,6 +116,12 @@ function commandsWithExitCode(
   return out;
 }
 
+/** Una linea, con un techo mas generoso que el de los comandos. */
+function flat(text: string, max: number): string {
+  const one = text.replace(/\s+/g, ' ').trim();
+  return one.length > max ? `${one.slice(0, max)}…` : one;
+}
+
 function oneLine(command: string): string {
   const flat = command.replace(/\s+/g, ' ').trim();
   return flat.length > 80 ? `${flat.slice(0, 80)}…` : flat;
@@ -107,4 +129,20 @@ function oneLine(command: string): string {
 
 function formatTokens(n: number): string {
   return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+}
+
+interface ReviewEntry {
+  round: number;
+  verdict: string;
+  summary: string;
+  comments: Array<{ path?: string; comment: string }>;
+  missing?: boolean;
+}
+
+/** Los veredictos del Reviewer, tal como quedaron en la traza (ADR 0022). */
+function reviewsOf(events: TraceEvent[]): ReviewEntry[] {
+  return events
+    .filter((e) => e.type === 'review')
+    .map((e) => e.payload as ReviewEntry)
+    .filter((r) => r && typeof r.round === 'number');
 }

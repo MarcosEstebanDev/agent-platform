@@ -1,0 +1,52 @@
+# Spec 008 — Reviewer antes del PR
+
+**Fase:** 4a · **Estado:** Implementada · [ADR 0022](../adr/0022-roles-como-configuracion.md)
+
+## Objetivo
+
+Que un segundo agente, **que no escribió el cambio**, lo revise contra la
+tarea antes de gastar un ciclo de CI. Si encuentra que falta algo, se lo
+devuelve al Developer.
+
+## Comportamiento
+
+1. El Developer termina (`completed`).
+2. Se exporta el workspace (sin destruirlo) para saber qué cambió.
+3. El Reviewer recibe la tarea y la lista de archivos cambiados y borrados.
+   Revisa con `show_diff`, `read_file` y `run_tests`, y entrega
+   `submit_review { verdict, summary, comments[] }`.
+4. `approve` → PR. `request_changes` → el Developer corre otra vez, sobre el
+   mismo workspace, con los comentarios agregados a la tarea.
+5. Hasta `REVIEW_MAX_ROUNDS` (default 2). Después, PR con lo que haya y con
+   los comentarios pendientes en el cuerpo.
+
+## Casos
+
+| Caso | Resultado |
+|---|---|
+| Reviewer aprueba | PR, con "Revisión: Ronda 1: aprobado" en el cuerpo |
+| Reviewer pide cambios | Developer ronda 2 con los comentarios, Reviewer ronda 2 |
+| Tope de rondas con cambios pendientes | PR igual, comentarios en el cuerpo; CI decide |
+| Reviewer no llama a `submit_review` | Cuenta como aprobado, evento `review` con `missing` |
+| Developer cortado por presupuesto | No hay review |
+| Reviewer pide `bash` | No se ejecuta: error de tool |
+| `REVIEW_ENABLED` apagado | La corrida de siempre, sin fases |
+
+## Eval
+
+"Pasa CI al primer intento" **no sirve como métrica**: el CI del playground
+corre los tests que escribió el mismo agente, y esos casi siempre pasan. Lo
+que mide si el Reviewer agarra lo que el Developer se salteó son **tests de
+aceptación ocultos**: el agente no los ve, y el eval los corre sobre la rama
+del PR.
+
+`npm run eval:review` corre cada ticket de `eval/review/` dos veces, con y sin
+Reviewer. Por cada corrida reporta:
+
+- si pasan los tests ocultos,
+- tokens,
+- duración,
+- rondas de revisión.
+
+**Criterio:** el Reviewer se prende por default si mejora la tasa de tests
+ocultos sin más que duplicar los tokens.

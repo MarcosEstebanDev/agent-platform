@@ -136,3 +136,24 @@ test('la instalacion de dependencias se narra; saltearla no hace ruido', () => {
 
   assert.deepEqual(ev({ status: 'skipped', durationMs: 1, offline: true }), []);
 });
+
+test('las fases y el veredicto del Reviewer se narran, con cada comentario', () => {
+  const ev = (type: 'phase' | 'review', payload: Record<string, unknown>) =>
+    narrateRunEvent(RUN, 1, { seq: 1, type, payload, at: AT });
+
+  assert.match(ev('phase', { role: 'reviewer', round: 1 })[0]!.text, /Reviewer revisa el cambio \(ronda 1\)/);
+  assert.match(ev('phase', { role: 'developer', round: 2 })[0]!.text, /corrige lo que pidió el Reviewer/);
+
+  const lines = ev('review', {
+    round: 1,
+    verdict: 'request_changes',
+    summary: 'Falta el cero',
+    comments: [{ path: 'src/math.js', comment: 'divide(1, 0) tiene que lanzar' }],
+  });
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0]!.tone, 'warn');
+  assert.match(lines[1]!.text, /src\/math\.js: divide\(1, 0\)/);
+  assert.notEqual(lines[0]!.key, lines[1]!.key, 'las keys de React no se pisan');
+
+  assert.equal(ev('review', { round: 1, verdict: 'approve', summary: 'ok', comments: [] })[0]!.tone, 'ok');
+});
