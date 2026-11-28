@@ -281,3 +281,83 @@ test('fetchChecks lee los check runs del HEAD del PR', async () => {
   ]);
   assert.ok(calls.some((c) => c.path.includes('per_page=100')));
 });
+
+// ─── Checks con un PAT: fallback a GitHub Actions (ADR 0014) ────────────────
+
+const CHECKS_403 = () => ({
+  status: 403,
+  body: { message: 'Resource not accessible by personal access token' },
+});
+
+test('fetchChecks con 403 en check-runs cae a los jobs de Actions del HEAD', async () => {
+  const { calls, adapter } = fakeGitHub({
+    [`GET ${R}/pulls/8`]: () => ({ status: 200, body: { head: { sha: 'head-sha' } } }),
+    [`GET ${R}/commits/head-sha/check-runs`]: CHECKS_403,
+    [`GET ${R}/actions/runs`]: () => ({
+      status: 200,
+      body: { workflow_runs: [{ id: 41 }, { id: 42 }] },
+    }),
+    [`GET ${R}/actions/runs/41/jobs`]: () => ({
+      status: 200,
+      body: { jobs: [{ name: 'test', status: 'completed', conclusion: 'success' }] },
+    }),
+    [`GET ${R}/actions/runs/42/jobs`]: () => ({
+      status: 200,
+      body: {
+        jobs: [
+          { name: 'lint', status: 'in_progress', conclusion: null },
+          { name: 'e2e', status: 'waiting', conclusion: null },
+        ],
+      },
+    }),
+  });
+
+  const checks = await adapter.fetchChecks('marcos/sandbox', 8);
+
+  assert.deepEqual(checks, [
+    { name: 'test', status: 'completed', conclusion: 'success', summary: undefined },
+    { name: 'lint', status: 'in_progress', conclusion: null, summary: undefined },
+    { name: 'e2e', status: 'queued', conclusion: null, summary: undefined },
+  ]);
+  // Del commit HEAD, no de la rama: en un reintento la rama es la misma.
+  assert.ok(calls.some((c) => c.path.includes('/actions/runs?head_sha=head-sha')));
+});
+
+test('fetchChecks con Actions todavia sin runs devuelve vacio (el dominio espera)', async () => {
+  const { adapter } = fakeGitHub({
+    [`GET ${R}/pulls/8`]: () => ({ status: 200, body: { head: { sha: 'head-sha' } } }),
+    [`GET ${R}/commits/head-sha/check-runs`]: CHECKS_403,
+    [`GET ${R}/actions/runs`]: () => ({ status: 200, body: { workflow_runs: [] } }),
+  });
+
+  assert.deepEqual(await adapter.fetchChecks('marcos/sandbox', 8), []);
+});
+
+test('fetchChecks sin permiso de checks ni de Actions: forbidden que nombra el permiso', async () => {
+  const { adapter } = fakeGitHub({
+    [`GET ${R}/pulls/8`]: () => ({ status: 200, body: { head: { sha: 'head-sha' } } }),
+    [`GET ${R}/commits/head-sha/check-runs`]: CHECKS_403,
+    [`GET ${R}/actions/runs`]: CHECKS_403,
+  });
+
+  await assert.rejects(adapter.fetchChecks('marcos/sandbox', 8), (err: unknown) => {
+    assert.ok(err instanceof VcsError);
+    assert.equal(err.kind, 'forbidden');
+    assert.match(err.message, /Actions: Read-only/);
+    return true;
+  });
+});
+
+test('fetchChecks no cae a Actions por errores que no son de permiso', async () => {
+  const { calls, adapter } = fakeGitHub({
+    [`GET ${R}/pulls/8`]: () => ({ status: 200, body: { head: { sha: 'head-sha' } } }),
+    [`GET ${R}/commits/head-sha/check-runs`]: () => ({ status: 502, body: { message: 'bad' } }),
+  });
+
+  await assert.rejects(adapter.fetchChecks('marcos/sandbox', 8), (err: unknown) => {
+    assert.ok(err instanceof VcsError);
+    assert.equal(err.kind, 'unavailable');
+    return true;
+  });
+  assert.ok(!calls.some((c) => c.path.includes('/actions/')));
+});

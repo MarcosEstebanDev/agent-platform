@@ -11,7 +11,10 @@ import {
 } from '../../domain/ports/vcs.port.js';
 
 export interface GitHubRestOptions {
-  /** PAT fine-grained con Contents y Pull requests en Read and write. */
+  /**
+   * PAT fine-grained con Contents y Pull requests en Read and write, y
+   * Actions en Read-only para leer los gates (ADR 0014).
+   */
   token: string;
   baseUrl?: string;
   /** Inyectable para los tests. */
@@ -147,16 +150,69 @@ export class GitHubRestAdapter implements VcsPort, QualityGatePort {
       'GET',
       `/repos/${repo}/pulls/${prNumber}`,
     );
-    const res = await this.request<{ check_runs: GitHubCheckRun[] }>(
-      'GET',
-      `/repos/${repo}/commits/${pr.head.sha}/check-runs?per_page=100`,
-    );
-    return res.check_runs.map((c) => ({
-      name: c.name,
-      status: c.status,
-      conclusion: c.conclusion,
-      summary: summarize(c.output),
-    }));
+    const sha = pr.head.sha;
+    try {
+      const res = await this.request<{ check_runs: GitHubCheckRun[] }>(
+        'GET',
+        `/repos/${repo}/commits/${sha}/check-runs?per_page=100`,
+      );
+      return res.check_runs.map((c) => ({
+        name: c.name,
+        status: c.status,
+        conclusion: c.conclusion,
+        summary: summarize(c.output),
+      }));
+    } catch (err) {
+      // Un PAT fine-grained no puede tener "Checks: read": GitHub no lo ofrece
+      // entre sus permisos (es de GitHub Apps). Con ese token la API de checks
+      // da 403 siempre.
+      // Se cae a los jobs de GitHub Actions, que si son legibles con
+      // "Actions: Read-only" (ADR 0014).
+      if (err instanceof VcsError && err.kind === 'forbidden') {
+        return this.fetchActionsJobs(repo, sha);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Los jobs de GitHub Actions del commit, como checks.
+   *
+   * En Actions cada job publica un check run con su mismo nombre, asi que el
+   * resultado es el mismo que daria `check-runs`, salvo dos cosas: no se ven
+   * checks de apps externas (SonarCloud) y los jobs no traen resumen.
+   */
+  private async fetchActionsJobs(repo: string, sha: string): Promise<CheckRun[]> {
+    let runs: { workflow_runs: Array<{ id: number }> };
+    try {
+      runs = await this.request('GET', `/repos/${repo}/actions/runs?head_sha=${sha}&per_page=100`);
+    } catch (err) {
+      if (err instanceof VcsError && err.kind === 'forbidden') {
+        throw new VcsError(
+          'forbidden',
+          'Sin permiso para leer CI (403): el token no puede leer check runs (un PAT ' +
+            'fine-grained nunca puede) y tampoco tiene "Actions: Read-only" sobre el repo.',
+        );
+      }
+      throw err;
+    }
+
+    const checks: CheckRun[] = [];
+    for (const run of runs.workflow_runs) {
+      const res = await this.request<{ jobs: GitHubJob[] }>(
+        'GET',
+        `/repos/${repo}/actions/runs/${run.id}/jobs?per_page=100`,
+      );
+      for (const job of res.jobs) {
+        checks.push({
+          name: job.name,
+          status: jobStatus(job.status),
+          conclusion: job.status === 'completed' ? job.conclusion : null,
+          summary: undefined,
+        });
+      }
+    }
+    return checks;
   }
 
   // ─── HTTP ─────────────────────────────────────────────────────────────────
@@ -237,6 +293,20 @@ interface GitHubCheckRun {
   status: 'queued' | 'in_progress' | 'completed';
   conclusion: CheckConclusion | null;
   output?: { title?: string | null; summary?: string | null };
+}
+
+interface GitHubJob {
+  name: string;
+  /** Actions suma estados que un check run no tiene (waiting, pending...). */
+  status: string;
+  conclusion: CheckConclusion | null;
+}
+
+/** Todo lo que no termino ni esta corriendo es, para el gate, "en cola". */
+function jobStatus(status: string): CheckRun['status'] {
+  if (status === 'completed') return 'completed';
+  if (status === 'in_progress') return 'in_progress';
+  return 'queued';
 }
 
 function summarize(output: GitHubCheckRun['output']): string | undefined {
