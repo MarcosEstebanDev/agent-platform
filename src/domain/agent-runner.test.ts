@@ -406,3 +406,19 @@ test('show_diff no sale del workspace', async () => {
   await new AgentRunner(llm, sandbox).run('revisa', () => {}, { role: REVIEWER });
   assert.deepEqual(sandbox.commands, []);
 });
+
+test('un veredicto escrito como texto JSON se toma como salida del Reviewer', async () => {
+  // Literal del eval real (gpt-oss-120b, 2026-11-28).
+  const text = '{\n  "comments": [],\n  "summary": "All requirements are met and tests pass.",\n  "verdict": "approve"\n}';
+  const r = await new AgentRunner(new ScriptedLlm([done(text)]), new NoopSandbox()).run('revisa', () => {}, {
+    role: REVIEWER,
+  });
+  assert.deepEqual(r.output, { comments: [], summary: 'All requirements are met and tests pass.', verdict: 'approve' });
+});
+
+test('texto que solo menciona JSON no es una salida', async () => {
+  const { jsonObjectIn } = await import('./agent-runner.js');
+  assert.equal(jsonObjectIn('Mi veredicto: {"verdict": "approve"}'), null);
+  assert.deepEqual(jsonObjectIn('```json\n{"verdict": "approve"}\n```'), { verdict: 'approve' });
+  assert.equal(jsonObjectIn('[1, 2]'), null);
+});

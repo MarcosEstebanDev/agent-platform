@@ -211,7 +211,10 @@ export class AgentRunner {
           iterations: i,
           usage,
           transcript: messages,
-          ...(role.finishTool ? { output: null } : {}),
+          // Algunos modelos escriben los argumentos de la finishTool como
+          // texto JSON en vez de llamarla (gpt-oss, eval de la spec 008).
+          // Si el turno termina con un objeto JSON, es la salida del rol.
+          ...(role.finishTool ? { output: jsonObjectIn(res.text) } : {}),
         };
       }
 
@@ -358,4 +361,26 @@ function clip(text: string, keepTail = false): string {
   return keepTail
     ? `…${text.slice(-MAX_TOOL_OUTPUT_CHARS)}`
     : `${text.slice(0, MAX_TOOL_OUTPUT_CHARS)}…`;
+}
+
+/**
+ * Un objeto JSON que es TODO el texto, con o sin bloque ```json. Null si no.
+ * Conservador como parseTextToolCalls (ADR 0017): un texto que solo menciona
+ * JSON no es una salida.
+ */
+export function jsonObjectIn(text: string | null): Record<string, unknown> | null {
+  if (!text) return null;
+  const body = text
+    .trim()
+    .replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/, '$1')
+    .trim();
+  if (!body.startsWith('{')) return null;
+  try {
+    const parsed: unknown = JSON.parse(body);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
 }
