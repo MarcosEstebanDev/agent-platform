@@ -26,7 +26,7 @@ Los problemas concretos que resuelve, y dónde está la respuesta:
 | Que no haya credenciales dentro del sandbox | Git no entra. Clonar, commitear y pushear pasan del lado del orquestador, así que no hay token adentro que proteger | [ADR 0010](docs/adr/0010-git-fuera-del-sandbox.md) |
 | El agente se autoaprueba ("all tests pass") | La lista blanca no tiene `IN_PROGRESS → DONE`. El agente termina en un PR, y DONE lo dan los checks de CI que el agente no puede escribir: regla pura en el dominio, webhook firmado + poller de respaldo, tope de 3 rechazos | [ADR 0013](docs/adr/0013-el-veredicto-de-los-gates-vive-en-el-dominio.md) |
 | Que el PR falle y haya que volver a pagar al agente | La rama se guarda apenas se pushea, antes del PR. Reintentar el PR usa el trabajo ya rescatado: cero tokens | [ADR 0012](docs/adr/0012-pull-requests-por-la-api-rest.md) |
-| Probar todo esto sin levantar nada | Puertos + dobles: **140 tests en ~1 s**, sin base, sin Docker, sin Redis, sin LLM y sin GitHub | [Tests](#tests) |
+| Probar todo esto sin levantar nada | Puertos + dobles: **156 tests en ~1 s**, sin base, sin Docker, sin Redis, sin LLM y sin GitHub | [Tests](#tests) |
 
 > Proyecto de portfolio. El objetivo es mostrar el **criterio detrás de cada
 > decisión** —documentado como ADRs, incluidas las veces que el diseño chocó
@@ -98,17 +98,17 @@ ninguna credencial cruza esa frontera — ver
 | **1b** | Async: cola, reaper por latido, presupuestos, DLQ — [spec 002](docs/specs/002-ejecucion-asincrona.md) | ✅ verificado |
 | **—** | Dashboard: tablero + traza en vivo | ✅ |
 | **—** | Rescate del workspace + limpieza de containers huérfanos | ✅ verificado |
-| **—** | Tests (140) + 13 ADRs + 5 specs | ✅ |
-| 2 | Ramas y pull requests — [spec 003](docs/specs/003-pull-requests.md) | 🟡 implementada, falta verificación real |
-| 3 | Gates de calidad — [spec 004](docs/specs/004-gates-de-calidad.md) | 🟡 implementada, falta verificación real |
+| **—** | Tests (156) + 15 ADRs + 5 specs | ✅ |
+| 2 | Ramas y pull requests — [spec 003](docs/specs/003-pull-requests.md) | ✅ verificado |
+| 3 | Gates de calidad — [spec 004](docs/specs/004-gates-de-calidad.md) | ✅ verificado |
 | 4 | Multiagente: Tech Lead → Developer / Reviewer / QA | ⬜ |
 | 5 | Rúbricas = criterios de aceptación ejecutables | ⬜ |
 | 6 | Despliegue — [spec 005](docs/specs/005-despliegue.md) | 📄 especificada |
 
 📄 = diseñada y documentada con criterio de aceptación, sin implementar.
-🟡 = implementada y verificada contra dobles (incluido el webhook con firmas
-HMAC reales sobre HTTP); falta la corrida de punta a punta contra un repo de
-GitHub. Ver [Verificación real](#verificación-real-fases-2-y-3).
+✅ verificado = corrido de punta a punta contra la infraestructura real (Docker,
+Postgres, Redis, Groq y, desde las fases 2 y 3, un repo de GitHub). Ver
+[Verificación real](#verificación-real-fases-2-y-3).
 
 ## Arranque
 
@@ -116,7 +116,7 @@ Requiere **Docker Desktop corriendo** y Node 22+.
 
 ```bash
 npm install
-npm test             # 140 tests — sin base, sin Docker, sin Redis, sin LLM, sin GitHub
+npm test             # 156 tests — sin base, sin Docker, sin Redis, sin LLM, sin GitHub
 npm run smoke        # verifica el sandbox — no necesita ninguna key
 
 cp .env.example .env # completar LLM_API_KEY
@@ -213,24 +213,38 @@ compatible con OpenAI sirve — ver `.env.example`.
 
 ## Verificación real (fases 2 y 3)
 
-Las fases 2 y 3 están verificadas contra dobles. Falta la corrida de punta a
-punta contra GitHub, que necesita un repo de prueba y un token.
+**Estado al 2026-11-27: verificado de punta a punta contra GitHub.** Repo de
+prueba privado con un workflow `ci` (job `test`, `node --test`), PAT
+fine-grained solo sobre ese repo, Groq con `openai/gpt-oss-120b`.
 
-**Estado al 2026-11-07: infra verificada, GitHub pendiente.** Contra Docker
-real: Postgres y Redis del compose arriba, las dos migraciones que faltaban
-(`rescate_del_workspace` y `pull_requests_y_gates`) aplicadas con
-`prisma migrate deploy`, 140 tests y `typecheck` en verde. La API arranca sin
-token, crea tickets con las columnas nuevas (`branch`, `prNumber`,
-`gateAttempts`…) y responde 503 en `/tickets/:id/pull-request` y
-`/webhooks/github`; el worker se niega a arrancar. Los pasos 4 a 7 **no se
-corrieron**: `.env` todavía no tiene `GITHUB_TOKEN` ni `GITHUB_REPO` reales
-(quedaron los placeholders de `.env.example`). La key del LLM sí está.
+| Paso | Resultado |
+|---|---|
+| 4. Camino verde | Ticket → PR #1 → CI verde → `DONE`, sin intervención |
+| 5. Camino rojo | Test que pasa en el sandbox y falla en CI (`process.env.CI`): 3 rechazos, 3 commits en **la misma** rama del mismo PR, `FAILED` con `gates_exhausted` |
+| 6. Webhook | No se corrió: el poller llevó cada veredicto en ≤ 60 s |
+| 7. Secretos | 0 eventos de la traza con `github_pat_` o `gsk_` |
+
+La corrida real encontró tres cosas que los dobles no podían ver:
+
+- **Un PAT fine-grained no puede leer check runs.** `Checks: read` es un
+  permiso de GitHub Apps y el endpoint da 403. Los gates ahora caen a los jobs
+  de GitHub Actions ([ADR 0014](docs/adr/0014-gates-por-actions-con-un-pat.md)).
+- **Un tool call mal generado mataba la corrida.** Groq rechaza con 400
+  `tool_use_failed` el JSON roto o las tools inventadas. Ahora se le devuelve
+  al modelo como un error más ([ADR 0015](docs/adr/0015-tool-calls-rechazados-no-son-fatales.md)).
+- **El agente pisa archivos del repo.** Trabaja en un sandbox vacío y no ve
+  el repo, así que en el camino verde reescribió el `package.json` de cero.
+  Queda para una spec propia (darle al agente el árbol del repo).
+
+Para repetir la verificación:
 
 1. **Repo de prueba.** Crear uno en GitHub (privado sirve) con al menos un
    commit en `main` y un workflow de Actions que corra los tests, por ejemplo
    `.github/workflows/ci.yml` con un job `test` que haga `node --test`.
 2. **Token.** PAT fine-grained **sólo sobre ese repo**: Contents y Pull
-   requests en *Read and write*, Checks en *Read-only*. Cargarlo en `.env` como
+   requests en *Read and write*, Actions en *Read-only*. *Checks* no existe
+   para un PAT fine-grained: los gates se leen de los jobs de Actions
+   ([ADR 0014](docs/adr/0014-gates-por-actions-con-un-pat.md)). Cargarlo en `.env` como
    `GITHUB_TOKEN`, y el repo como `GITHUB_REPO=usuario/repo` (ver
    `.env.example`). Nunca pegarlo en un chat ni en un commit.
 3. **Levantar todo** (Docker Desktop corriendo):
@@ -265,7 +279,7 @@ El límite que muerde en un loop agéntico no es el de tokens sino el de
 ## Tests
 
 ```bash
-npm test        # 140 tests, ~1 s
+npm test        # 156 tests, ~1 s
 ```
 
 Corren **sin base de datos, sin Docker, sin Redis y sin LLM**: la lógica de orquestación se
