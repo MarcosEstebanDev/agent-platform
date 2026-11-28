@@ -52,3 +52,20 @@ start (bridge) ─▶ seed ─▶ ¿package-lock.json? ─sí─▶ npm ci --ign
    La sonda se calibró: con red sale 0.
 3. **Verificación real** contra `agent-platform-playground` con una
    devDependency: un ticket que la usa en un test termina en `DONE`.
+
+## Verificación real (2026-11-28)
+
+Contra `agent-platform-playground` con `openai/gpt-oss-120b` en Groq, con
+`is-odd@3.0.1` y su `package-lock.json` en `main`, y con CI haciendo
+`npm ci --ignore-scripts`. El ticket pidió `isEven(n)` usando `is-odd`, con
+tests.
+
+- La traza: `workspace_seeded` → `dependencies_installed` (`installed`,
+  `offline: true`, 1,6 s). Recién después aparece la primera tool call del
+  agente.
+- El agente leyó el repo, escribió los dos archivos y corrió `npm test` en
+  verde. **No intentó `npm install`**: el aviso del prompt alcanzó.
+- [PR #10](https://github.com/MarcosEstebanDev/agent-platform-playground/pull/10):
+  el diff toca **sólo** `src/parity.js` y `test/parity.test.js`. Ni
+  `node_modules` ni el lockfile.
+- CI en verde → `DONE`. `agent_events` sin rastros del PAT (0 filas).
