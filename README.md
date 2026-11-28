@@ -105,7 +105,8 @@ ninguna credencial cruza esa frontera — ver
 | **—** | Dependencias con `npm ci` y la red cortada antes del agente — [spec 007](docs/specs/007-dependencias-sin-red.md) | ✅ |
 | **—** | Fixes del code review de la cadena: entrega idempotente, sha sembrado, `+x`, export O(cambios) — [ADR 0021](docs/adr/0021-linea-de-base-fuera-del-sandbox.md) | ✅ |
 | **—** | Calendario de tickets: creados y cerrados por día, en la zona de quien mira (`/calendar`, `GET /tickets/calendar`) | ✅ |
-| **—** | Tests (304 + 5 contra Docker real) + 22 ADRs + 8 specs + eval del Reviewer | ✅ |
+| **—** | Despliegue en Railway: API + dashboard + Postgres + Redis, worker con Docker aparte; demo pública de solo lectura — [guía](docs/despliegue.md) | 🚧 |
+| **—** | Tests (315 + 6 contra Docker real) + 22 ADRs + 8 specs + eval del Reviewer | ✅ |
 | 2 | Ramas y pull requests — [spec 003](docs/specs/003-pull-requests.md) | ✅ verificado |
 | 3 | Gates de calidad — [spec 004](docs/specs/004-gates-de-calidad.md) | ✅ verificado |
 | 4a | Multiagente: **Reviewer** que no escribe, antes del PR, con eval de tests ocultos — [spec 008](docs/specs/008-reviewer.md) | ✅ |

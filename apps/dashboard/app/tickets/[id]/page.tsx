@@ -12,6 +12,8 @@ import {
   type Ticket,
 } from '@/lib/api';
 
+import { viewerIsOwner } from '@/lib/session';
+
 export const dynamic = 'force-dynamic';
 
 export default async function TicketPage({ params }: { params: Promise<{ id: string }> }) {
@@ -35,6 +37,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
     notFound();
   }
 
+  const owner = await viewerIsOwner();
   const enCurso = ticket.status === 'IN_PROGRESS' || ticket.status === 'ASSIGNED';
 
   return (
@@ -52,7 +55,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <StatusBadge status={ticket.status} />
-          {isRunnable(ticket.status) ? (
+          {owner && isRunnable(ticket.status) ? (
             <RunButton id={ticket.id} reintento={ticket.status === 'FAILED'} />
           ) : null}
         </div>
