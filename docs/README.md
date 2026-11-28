@@ -35,6 +35,7 @@ Una spec puede describir algo que todavía no existe; un ADR nunca.
 | [0019](adr/0019-los-borrados-viajan-aparte.md) | Los borrados viajan como lista aparte | Aceptada |
 | [0020](adr/0020-red-solo-para-instalar.md) | Red solo para instalar, cortada antes del agente | Aceptada |
 | [0021](adr/0021-linea-de-base-fuera-del-sandbox.md) | La línea de base vive fuera del sandbox y el export mira ctime | Aceptada |
+| [0022](adr/0022-roles-como-configuracion.md) | Los roles son configuración del mismo loop, y el Reviewer no escribe | Aceptada |
 
 ## Comportamiento (Spec)
 
@@ -47,6 +48,7 @@ Una spec puede describir algo que todavía no existe; un ADR nunca.
 | [005](specs/005-despliegue.md) | Despliegue | 6 | Especificada |
 | [006](specs/006-el-agente-ve-el-repo.md) | El agente ve el repo | 3b | Implementada |
 | [007](specs/007-dependencias-sin-red.md) | Dependencias sin darle red al agente | 3c | Implementada |
+| [008](specs/008-reviewer.md) | Reviewer antes del PR | 4a | Implementada |
 
 ## Cómo leer esto
 
