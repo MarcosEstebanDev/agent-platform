@@ -13,6 +13,12 @@
  *
  *   npm run eval:review                 todo
  *   npm run eval:review -- divide clamp solo esos casos
+ *
+ * Perfiles (EVAL_PROFILE, default "groq"): cada uno con su carpeta de
+ * resultados. EVAL_DEV_* y EVAL_REVIEW_* (MODEL, BASE_URL, API_KEY) cambian
+ * el modelo de cada rol; sin ellos, los dos usan LLM_*. Ej. eval 2:
+ *   EVAL_PROFILE=qwen-dev EVAL_DEV_MODEL=qwen2.5-coder:7b
+ *   EVAL_DEV_BASE_URL=http://localhost:11434/v1 EVAL_DEV_API_KEY=ollama
  */
 import { mkdirSync, readdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -27,7 +33,8 @@ import { DockerSandbox } from '../infrastructure/sandbox/docker.sandbox.js';
 
 const ROOT = join(import.meta.dirname, '../../eval/review');
 const CASES = join(ROOT, 'cases');
-const RESULTS = join(ROOT, 'results');
+const PROFILE = (process.env.EVAL_PROFILE ?? 'groq').replace(/[^a-z0-9-]/gi, '');
+const RESULTS = join(ROOT, 'results', PROFILE);
 
 type Mode = 'sin-reviewer' | 'con-reviewer';
 
@@ -35,6 +42,7 @@ interface RunResult {
   case: string;
   mode: Mode;
   model: string;
+  reviewerModel?: string;
   hiddenPassed: boolean;
   hiddenSummary: string;
   outcome: string;
@@ -61,14 +69,8 @@ async function runCase(name: string, mode: Mode, archive: Uint8Array, ref: strin
   const hidden = readFileSync(join(CASES, name, 'hidden.test.mjs'), 'utf8');
   // Solo el primario, sin respaldo: si Groq cae y contesta un modelo local,
   // la comparacion deja de ser entre las dos configuraciones.
-  const llm = patient(
-    new OpenAiCompatibleAdapter({
-      baseUrl: env('LLM_BASE_URL'),
-      apiKey: env('LLM_API_KEY'),
-      model: process.env.LLM_MODEL ?? 'openai/gpt-oss-120b',
-      maxRetryWaitMs: 60_000,
-    }),
-  );
+  const llm = roleLlm('EVAL_DEV');
+  const reviewerLlm = roleLlm('EVAL_REVIEW');
   const sandbox = new DockerSandbox({ install: 'lockfile' });
   const startedAt = Date.now();
   const verdicts: string[] = [];
@@ -81,7 +83,13 @@ async function runCase(name: string, mode: Mode, archive: Uint8Array, ref: strin
     }
   };
 
-  const base = { case: name, mode, model: llm.modelName, at: new Date().toISOString() };
+  const base = {
+    case: name,
+    mode,
+    model: llm.modelName,
+    ...(mode === 'con-reviewer' ? { reviewerModel: reviewerLlm.modelName } : {}),
+    at: new Date().toISOString(),
+  };
   try {
     await sandbox.start();
     const seeded = await sandbox.seedWorkspace(archive);
@@ -97,7 +105,7 @@ async function runCase(name: string, mode: Mode, archive: Uint8Array, ref: strin
       sandbox,
       budget: {},
       startedAt,
-      review: { enabled: mode === 'con-reviewer', maxRounds: 2 },
+      review: { enabled: mode === 'con-reviewer', maxRounds: 2, llm: reviewerLlm },
       task: composeTask(task, null, workspace),
       ticketTask: task,
       seededFiles: seeded.files,
@@ -147,6 +155,18 @@ async function runCase(name: string, mode: Mode, archive: Uint8Array, ref: strin
  * de 30 s. Solo para el eval: en la plataforma, el 429 sigue yendo al
  * respaldo (ADR 0017).
  */
+/** El modelo de un rol: sus EVAL_<ROL>_* o, si no estan, los LLM_* de siempre. */
+function roleLlm(prefix: 'EVAL_DEV' | 'EVAL_REVIEW'): LlmPort {
+  return patient(
+    new OpenAiCompatibleAdapter({
+      baseUrl: process.env[`${prefix}_BASE_URL`] ?? env('LLM_BASE_URL'),
+      apiKey: process.env[`${prefix}_API_KEY`] ?? env('LLM_API_KEY'),
+      model: process.env[`${prefix}_MODEL`] ?? process.env.LLM_MODEL ?? 'openai/gpt-oss-120b',
+      maxRetryWaitMs: 60_000,
+    }),
+  );
+}
+
 function patient(llm: LlmPort): LlmPort {
   return {
     modelName: llm.modelName,
@@ -169,7 +189,8 @@ function report(results: RunResult[]): string {
   const lines = [
     '# Eval del Reviewer (spec 008)',
     '',
-    `Generado ${new Date().toISOString()} · modelo ${results[0]?.model ?? '?'} · una corrida por caso y modo.`,
+    `Generado ${new Date().toISOString()} · perfil ${PROFILE} · Developer ${results[0]?.model ?? '?'}` +
+      ` · Reviewer ${results.find((r) => r.reviewerModel)?.reviewerModel ?? '—'} · una corrida por caso y modo.`,
     '',
     '| Caso | Sin Reviewer | Con Reviewer | Veredictos | Tokens (sin → con) |',
     '|---|---|---|---|---|',
@@ -203,7 +224,11 @@ async function main() {
   console.log(`Repo ${repo}@${snapshot.sha.slice(0, 7)} · ${cases.length} caso(s)`);
 
   for (const c of cases) {
-    for (const mode of ['sin-reviewer', 'con-reviewer'] as Mode[]) {
+    // EVAL_MODES=sin-reviewer corre solo esa mitad (ej. sin cuota para el Reviewer).
+    const modes = (['sin-reviewer', 'con-reviewer'] as Mode[]).filter(
+      (m) => !process.env.EVAL_MODES || process.env.EVAL_MODES.split(',').includes(m),
+    );
+    for (const mode of modes) {
       const file = join(RESULTS, `${c}.${mode}.json`);
       if (existsSync(file)) {
         const prev = JSON.parse(readFileSync(file, 'utf8')) as RunResult;
@@ -225,7 +250,7 @@ async function main() {
     .filter((f) => f.endsWith('.json'))
     .map((f) => JSON.parse(readFileSync(join(RESULTS, f), 'utf8')) as RunResult);
   const md = report(all);
-  writeFileSync(join(ROOT, 'RESULTS.md'), md);
+  writeFileSync(join(ROOT, PROFILE === 'groq' ? 'RESULTS.md' : `RESULTS-${PROFILE}.md`), md);
   console.log(`\n${md}`);
 }
 

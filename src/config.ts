@@ -162,9 +162,20 @@ export function readGatesConfig(repo: string): GatesConfig {
  * El Reviewer de la fase 4a (ADR 0022). Apagado salvo REVIEW_ENABLED=true:
  * duplica tokens, y se prende cuando el eval muestra que vale la pena.
  */
-export function readReviewConfig(): { enabled: boolean; maxRounds: number } {
+export function readReviewConfig(): { enabled: boolean; maxRounds: number; llm?: LlmPort } {
+  // Sin REVIEW_LLM_MODEL, el Reviewer usa el mismo modelo que el Developer.
+  const model = process.env.REVIEW_LLM_MODEL;
   return {
     enabled: process.env.REVIEW_ENABLED === 'true',
     maxRounds: readInt('REVIEW_MAX_ROUNDS') ?? 2,
+    ...(model
+      ? {
+          llm: new OpenAiCompatibleAdapter({
+            baseUrl: process.env.REVIEW_LLM_BASE_URL ?? requireEnv('LLM_BASE_URL'),
+            apiKey: process.env.REVIEW_LLM_API_KEY ?? requireEnv('LLM_API_KEY'),
+            model,
+          }),
+        }
+      : {}),
   };
 }
