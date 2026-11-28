@@ -47,11 +47,14 @@ y tool calls, y que en 16 GB de RAM corre en CPU.
   modelo local.
 - ⚠️ `agent_runs.model` dice `principal (respaldo: X)`, no cuál contestó cada
   iteración. Si hace falta saberlo, el próximo paso es un evento en la traza.
-- ⚠️ **Verificado el 2026-11-27:** el respaldo toma la posta (principal caído →
-  `[llm] … sigue qwen2.5-coder:7b`), pero `qwen2.5-coder:7b` en Ollama
-  devuelve los tool calls **como texto** (`{"name": "write_file", ...}` en
-  `content`), no como `tool_calls`. El loop lo toma como "terminé" y el ticket
-  queda en `FAILED` sin artefacto. Hace falta un modelo con tools nativas en
-  Ollama, o tolerar ese formato en el adapter (pendiente).
+- ⚠️ **Verificado el 2026-11-27/28:** el respaldo toma la posta (principal
+  caído → `[llm] … sigue qwen2.5-coder:7b`). Ese modelo en Ollama devuelve los
+  tool calls **como texto** (`{"name": "write_file", ...}` en `content`, a veces
+  varios seguidos, uno por línea), así que el adapter los reconoce
+  (`parseTextToolCalls`). Es conservador: todo el contenido tiene que ser
+  tool calls de tools ofrecidas, o sigue siendo texto. Con eso, qwen-coder 7B
+  abrió un PR real (#7 del repo de prueba). En el reintento, en cambio,
+  respondió con un plan en prosa sin actuar, y la corrida cerró vacía. Como
+  respaldo de emergencia sirve; como agente principal, no todavía.
 - ⚠️ En una máquina sin GPU soportada (como una RX 570), el respaldo corre en
   CPU: segundos o minutos por iteración en vez de milisegundos.
