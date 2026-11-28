@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AgentRunner, type AgentEvent } from './agent-runner.js';
-import type { LlmPort, LlmResponse } from './ports/llm.port.js';
+import {
+  LlmToolCallRejectedError,
+  type LlmMessage,
+  type LlmPort,
+  type LlmResponse,
+} from './ports/llm.port.js';
 import type {
   ExecResult,
   SandboxPort,
@@ -134,4 +139,71 @@ test('max_iterations sigue cortando y se distingue de budget_exceeded', async ()
   assert.equal(result.reason, 'max_iterations');
   assert.equal(result.iterations, 3);
   assert.equal(result.budget, undefined);
+});
+
+// ─── Tool calls rechazados por el proveedor (ADR 0015) ──────────────────────
+
+/** Un LLM que tira lo que le toque en el guion: respuesta o error. */
+class FlakyLlm implements LlmPort {
+  readonly modelName = 'flaky';
+  calls = 0;
+  seen: LlmMessage[][] = [];
+  constructor(private readonly script: Array<LlmResponse | Error>) {}
+  async complete(input: { messages: LlmMessage[] }): Promise<LlmResponse> {
+    this.seen.push([...input.messages]);
+    const next = this.script[this.calls++] ?? done();
+    if (next instanceof Error) throw next;
+    return next;
+  }
+}
+
+const REJECTED = () =>
+  new LlmToolCallRejectedError("attempted to call tool 'exec' which was not in request.tools");
+
+test('un tool call rechazado se le devuelve al modelo y la corrida sigue', async () => {
+  const llm = new FlakyLlm([REJECTED(), tool('ls'), done()]);
+  const events: AgentEvent[] = [];
+
+  const result = await new AgentRunner(llm, new NoopSandbox()).run('tarea', (e) => events.push(e));
+
+  assert.equal(result.reason, 'completed');
+  assert.equal(llm.calls, 3);
+  assert.deepEqual(events[0], {
+    type: 'tool_call_rejected',
+    reason: "attempted to call tool 'exec' which was not in request.tools",
+  });
+  // La segunda llamada ya ve el rechazo, con las tools que si existen.
+  const feedback = llm.seen[1]!.at(-1)!;
+  assert.equal(feedback.role, 'user');
+  assert.match(feedback.content ?? '', /exec/);
+  assert.match(feedback.content ?? '', /bash, write_file, read_file/);
+});
+
+test('un rechazo consume la iteracion: un modelo que insiste no loopea gratis', async () => {
+  const llm = new FlakyLlm([REJECTED(), REJECTED(), REJECTED(), REJECTED()]);
+
+  const result = await new AgentRunner(llm, new NoopSandbox(), { maxIterations: 3 }).run(
+    'tarea',
+    () => {},
+  );
+
+  assert.equal(result.reason, 'max_iterations');
+  assert.equal(llm.calls, 3);
+});
+
+test('el motivo del rechazo se recorta: puede traer la generacion entera', async () => {
+  const llm = new FlakyLlm([new LlmToolCallRejectedError('x'.repeat(5_000)), done()]);
+  const events: AgentEvent[] = [];
+
+  await new AgentRunner(llm, new NoopSandbox()).run('tarea', (e) => events.push(e));
+
+  const rejected = events.find((e) => e.type === 'tool_call_rejected');
+  assert.ok(rejected && rejected.type === 'tool_call_rejected');
+  assert.equal(rejected.reason.length, 500);
+});
+
+test('cualquier otro error del proveedor sigue siendo fatal', async () => {
+  const llm = new FlakyLlm([new Error('502 Bad Gateway')]);
+
+  await assert.rejects(new AgentRunner(llm, new NoopSandbox()).run('tarea', () => {}), /502/);
 });

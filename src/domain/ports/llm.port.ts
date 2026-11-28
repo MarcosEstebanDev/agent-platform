@@ -37,6 +37,24 @@ export interface LlmResponse {
   usage: { input: number; output: number };
 }
 
+/**
+ * El proveedor rechazo el tool call que genero el modelo: JSON mal formado,
+ * una tool que no existe, argumentos que no validan contra el schema.
+ *
+ * No es una falla del proveedor ni de la red: es el modelo equivocandose,
+ * igual que cuando corre un comando que da exit 1. Por eso el loop no lo
+ * trata como fatal: se lo devuelve al modelo para que corrija (ADR 0015).
+ */
+export class LlmToolCallRejectedError extends Error {
+  constructor(
+    /** El motivo que dio el proveedor. Se le muestra al modelo. */
+    readonly reason: string,
+  ) {
+    super(`El proveedor rechazo el tool call: ${reason}`);
+    this.name = 'LlmToolCallRejectedError';
+  }
+}
+
 export interface LlmPort {
   /** Nombre legible del modelo, para logs y trazas. */
   readonly modelName: string;

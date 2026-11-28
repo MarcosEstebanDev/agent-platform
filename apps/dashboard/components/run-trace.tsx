@@ -128,6 +128,16 @@ function Evento({ ev }: { ev: AgentEventRecord }) {
       );
     }
 
+    case 'tool_call_rejected':
+      return (
+        <div className="ev">
+          <span className="ev-seq">{ev.seq}</span>
+          <span className="ev-fail">
+            ⚠ tool call rechazado por el proveedor: {String(p.reason ?? '')}
+          </span>
+        </div>
+      );
+
     case 'done': {
       const razon = String(p.reason ?? '');
       const presupuesto = p.budget ? ` (${String(p.budget)})` : '';

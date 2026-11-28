@@ -1,7 +1,9 @@
-import type {
-  LlmMessage,
-  LlmPort,
-  LlmToolDefinition,
+import {
+  LlmToolCallRejectedError,
+  type LlmMessage,
+  type LlmPort,
+  type LlmResponse,
+  type LlmToolDefinition,
 } from './ports/llm.port.js';
 import type { SandboxPort } from './ports/sandbox.port.js';
 
@@ -17,6 +19,8 @@ export type AgentEvent =
   | { type: 'text'; text: string }
   | { type: 'tool_call'; name: string; args: Record<string, unknown> }
   | { type: 'tool_result'; name: string; ok: boolean; preview: string }
+  /** El proveedor rechazo un tool call mal generado; se le devolvio al modelo. */
+  | { type: 'tool_call_rejected'; reason: string }
   | {
       type: 'done';
       reason: AgentStopReason;
@@ -121,6 +125,18 @@ const TOOLS: LlmToolDefinition[] = [
   },
 ];
 
+/** El motivo del proveedor puede traer la generacion entera: se recorta. */
+const MAX_REJECTION_CHARS = 500;
+
+function rejectionFeedback(reason: string): string {
+  const names = TOOLS.map((t) => t.name).join(', ');
+  return (
+    `Tu ultimo tool call fue rechazado y no se ejecuto: ${reason}\n` +
+    `Las unicas tools que existen son: ${names}. ` +
+    'Los argumentos tienen que ser un objeto JSON valido. Reintenta.'
+  );
+}
+
 export class AgentRunner {
   private readonly budget: AgentBudget;
 
@@ -152,7 +168,20 @@ export class AgentRunner {
         return this.cutByBudget('wall_clock', i - 1, usage, messages, onEvent);
       }
 
-      const res = await this.llm.complete({ messages, tools: TOOLS });
+      let res: LlmResponse;
+      try {
+        res = await this.llm.complete({ messages, tools: TOOLS });
+      } catch (err) {
+        if (!(err instanceof LlmToolCallRejectedError)) throw err;
+        // El modelo genero un tool call invalido y el proveedor lo rechazo
+        // antes de devolverlo. No hay mensaje 'assistant' que agregar: se le
+        // cuenta el error como un mensaje mas y se sigue. Consume la
+        // iteracion, asi que un modelo que insiste no puede loopear gratis.
+        const reason = err.reason.slice(0, MAX_REJECTION_CHARS);
+        onEvent({ type: 'tool_call_rejected', reason });
+        messages.push({ role: 'user', content: rejectionFeedback(reason) });
+        continue;
+      }
       usage.input += res.usage.input;
       usage.output += res.usage.output;
 

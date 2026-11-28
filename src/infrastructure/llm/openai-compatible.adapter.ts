@@ -1,9 +1,10 @@
-import type {
-  LlmMessage,
-  LlmPort,
-  LlmResponse,
-  LlmStopReason,
-  LlmToolDefinition,
+import {
+  LlmToolCallRejectedError,
+  type LlmMessage,
+  type LlmPort,
+  type LlmResponse,
+  type LlmStopReason,
+  type LlmToolDefinition,
 } from '../../domain/ports/llm.port.js';
 
 /**
@@ -112,8 +113,29 @@ export class OpenAiCompatibleAdapter implements LlmPort {
     if (res.ok) return res;
 
     const text = await res.text();
+    const rejected = toolCallRejection(res.status, text);
+    if (rejected) throw new LlmToolCallRejectedError(rejected);
     const hint = errorHint(res.status, this.config.model);
     throw new Error(`${this.baseUrl} → ${res.status}${hint}\n${text}`);
+  }
+}
+
+/**
+ * Si el 400 es por un tool call mal generado, el motivo; si no, null.
+ *
+ * Groq (y otros que validan del lado del servidor) responden 400 con
+ * `code: "tool_use_failed"` cuando el modelo emite JSON roto o llama a una
+ * tool que no esta en `tools`. Cualquier otro 400 (request mal armado por
+ * nosotros) sigue siendo un error de verdad.
+ */
+export function toolCallRejection(status: number, body: string): string | null {
+  if (status !== 400) return null;
+  try {
+    const json = JSON.parse(body) as { error?: { code?: string; message?: string } };
+    if (json.error?.code !== 'tool_use_failed') return null;
+    return json.error.message ?? 'tool call invalido';
+  } catch {
+    return null;
   }
 }
 

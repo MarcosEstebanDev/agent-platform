@@ -526,3 +526,48 @@ test('el ciclo de correccion suma un commit a la misma rama y reusa el PR', asyn
   assert.equal(vcs.branches.get('feature/TICKET-T-1')!.length, 2, 'dos commits, una rama');
   assert.equal(vcs.pullRequests.length, 1, 'el mismo PR');
 });
+
+// ─── Motivo del FAILED (statusReason) ───────────────────────────────────────
+
+test('una corrida con error deja run_error como motivo', async () => {
+  const { tickets, useCase } = build([new Error('Groq 400 tool_use_failed')]);
+  tickets.seed('BACKLOG');
+
+  await useCase.execute('T-1');
+
+  const ticket = await tickets.findById('T-1');
+  assert.equal(ticket?.status, 'FAILED');
+  assert.match(ticket?.statusReason ?? '', /^run_error: Groq 400/);
+});
+
+test('el motivo de un rechazo anterior de CI no sobrevive a una corrida que falla', async () => {
+  const { tickets, useCase } = build([new Error('LLM caido')]);
+  tickets.seed('ASSIGNED', 'T-1', {
+    gateAttempts: 1,
+    gateFeedback: 'Intento anterior (PR #2) falló',
+    statusReason: 'checks_failed',
+  });
+
+  await useCase.execute('T-1');
+
+  const ticket = await tickets.findById('T-1');
+  assert.equal(ticket?.status, 'FAILED');
+  assert.doesNotMatch(ticket?.statusReason ?? '', /checks_failed/);
+  assert.match(ticket?.statusReason ?? '', /^run_error: LLM caido/);
+});
+
+test('cortar por presupuesto deja el presupuesto como motivo', async () => {
+  const tickets = new FakeTicketRepository();
+  tickets.seed('BACKLOG');
+  const useCase = new RunTicketUseCase(
+    tickets,
+    new FakeLlm([toolResponse('echo', { input: 60_000, output: 60_000 })]),
+    new FakeSandboxFactory(),
+    deliveryFor(tickets),
+    { maxTokens: 100_000 },
+  );
+
+  await useCase.execute('T-1');
+
+  assert.equal((await tickets.findById('T-1'))?.statusReason, 'presupuesto agotado: tokens');
+});

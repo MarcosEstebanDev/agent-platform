@@ -205,6 +205,10 @@ export class RunTicketUseCase {
     // (EvaluateGatesUseCase, ADR 0007). Lo que si se decide aca es que una
     // corrida que no termino no merece PR.
     if (summary.outcome !== 'completed') {
+      // El motivo se pisa SIEMPRE. En un reintento por gates el ticket trae
+      // "checks_failed" del rechazo anterior, y si la corrida muere por otra
+      // cosa ese motivo viejo mentiria sobre por que termino en FAILED.
+      await this.tickets.updateDelivery(claimed.id, { statusReason: failureReason(summary) });
       const failed = await this.tickets.transition(claimed.id, 'IN_PROGRESS', 'FAILED');
       return {
         ok: true,
@@ -259,4 +263,21 @@ export class RunTicketUseCase {
       return outcome;
     }
   }
+}
+
+/** Tope del motivo: va a una columna que el dashboard muestra en una linea. */
+const MAX_REASON_CHARS = 300;
+
+/**
+ * Por que una corrida que no completo deja el ticket en FAILED.
+ *
+ * `run_error:` distingue una falla de la corrida (LLM, sandbox) de los
+ * motivos de los gates (`checks_failed`, `gates_exhausted`), que son de CI.
+ */
+export function failureReason(summary: AgentRunSummary): string {
+  const reason =
+    summary.outcome === 'error'
+      ? `run_error: ${summary.error ?? 'sin detalle'}`
+      : summary.error ?? summary.outcome;
+  return reason.slice(0, MAX_REASON_CHARS);
 }
