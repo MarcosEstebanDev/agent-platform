@@ -36,6 +36,7 @@ Una spec puede describir algo que todavía no existe; un ADR nunca.
 | [0020](adr/0020-red-solo-para-instalar.md) | Red solo para instalar, cortada antes del agente | Aceptada |
 | [0021](adr/0021-linea-de-base-fuera-del-sandbox.md) | La línea de base vive fuera del sandbox y el export mira ctime | Aceptada |
 | [0022](adr/0022-roles-como-configuracion.md) | Los roles son configuración del mismo loop, y el Reviewer no escribe | Aceptada |
+| [0023](adr/0023-tool-calls-embebidos-en-prosa.md) | Tool calls embebidos en prosa | Aceptada |
 
 ## Comportamiento (Spec)
 

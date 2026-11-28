@@ -233,6 +233,12 @@ export function retryAfterMs(header: string | null, body: string): number | null
  */
 export function parseTextToolCalls(content: string | null, tools: Set<string>): LlmToolCall[] {
   if (!content) return [];
+  const strict = strictTextToolCalls(content, tools);
+  return strict.length > 0 ? strict : embeddedToolCalls(content, tools);
+}
+
+/** Todo el contenido es el tool call (o una lista de ellos). */
+function strictTextToolCalls(content: string, tools: Set<string>): LlmToolCall[] {
   const body = content
     .trim()
     .replace(/^<tool_call>\s*([\s\S]*?)\s*<\/tool_call>$/, '$1')
@@ -306,6 +312,76 @@ function splitJsonValues(text: string): unknown[] | null {
     }
   }
   return depth === 0 && values.length > 0 ? values : null;
+}
+
+/**
+ * Tool calls metidos en medio de prosa: "Voy a crear el archivo... {"name":
+ * "write_file", "arguments": {...}}". Asi responde qwen2.5-coder:7b, y con
+ * el parser estricto el agente "terminaba" sin hacer nada (eval 2 de la
+ * spec 008: 0/6, todos por formato).
+ *
+ * Sigue siendo conservador en lo que importa: cada objeto tiene que parsear
+ * COMPLETO como JSON, nombrar una tool ofrecida y traer argumentos objeto.
+ * Un bloque de codigo JS con llaves no parsea y se ignora; un JSON que nombra
+ * una tool inexistente, tambien.
+ */
+function embeddedToolCalls(content: string, tools: Set<string>): LlmToolCall[] {
+  const calls: LlmToolCall[] = [];
+  for (const candidate of balancedObjects(content)) {
+    let item: unknown;
+    try {
+      item = JSON.parse(candidate);
+    } catch {
+      continue;
+    }
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) continue;
+    const { name, arguments: args } = item as { name?: unknown; arguments?: unknown };
+    // Tiene forma de tool call pero nombra algo que no se ofrecio: el modelo
+    // esta confundido sobre que puede hacer. No se ejecuta nada del mensaje,
+    // igual que en el camino estricto.
+    if (typeof name === 'string' && args !== undefined && !tools.has(name)) return [];
+    if (typeof name !== 'string' || !tools.has(name)) continue;
+    const parsedArgs = typeof args === 'string' ? safeParseArgs(args) : args;
+    if (typeof parsedArgs !== 'object' || parsedArgs === null || Array.isArray(parsedArgs)) continue;
+    calls.push({
+      id: `text-call-${Date.now()}-${calls.length}`,
+      name,
+      arguments: parsedArgs as Record<string, unknown>,
+    });
+  }
+  return calls;
+}
+
+/**
+ * Los `{...}` de primer nivel balanceados de un texto. Dentro de un objeto
+ * respeta los strings (una llave entre comillas no cuenta); afuera es prosa
+ * y las comillas no significan nada.
+ */
+function balancedObjects(text: string): string[] {
+  const found: string[] = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (depth > 0 && inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (depth > 0 && ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (ch === '}' && depth > 0) {
+      depth--;
+      if (depth === 0) found.push(text.slice(start, i + 1));
+    }
+  }
+  return found;
 }
 
 /** Transitorio: rate limit o el proveedor con problemas propios. */
