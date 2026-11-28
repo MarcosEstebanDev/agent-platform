@@ -105,3 +105,20 @@ preflight ──▶ start sandbox ──▶ snapshot del repo ──▶ sembrar 
    agregar una función con su test termina en un PR cuyo diff toca sólo los
    archivos necesarios, y si toca `package.json`, conserva los campos
    originales.
+
+## Verificación real (2026-11-28)
+
+Contra `agent-platform-playground` con `openai/gpt-oss-120b` en Groq. El ticket
+pidió `multiply(a, b)` con tests y un script `test:watch` en el `package.json`.
+
+- La traza arranca con `workspace_seeded` desde `main`. El agente leyó
+  `src/math.js`, `test/math.test.js` y `package.json` antes de escribirlos, y
+  corrió `npm test` en verde.
+- [PR #8](https://github.com/MarcosEstebanDev/agent-platform-playground/pull/8):
+  el diff toca **sólo** `package.json`, `src/math.js` y `test/math.test.js`. En
+  `package.json` cambia una línea (el script nuevo); `name`, `description` y
+  `license` siguen.
+- CI en verde → `DONE`. `agent_events` sin rastros del PAT (0 filas).
+
+La barandilla de `write_file` no se disparó porque el agente leyó todo antes.
+Está cubierta por los tests del loop.
