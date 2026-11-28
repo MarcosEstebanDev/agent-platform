@@ -65,7 +65,7 @@ if (!github) {
 
 const prisma = createPrismaClient(requireDatabaseUrl());
 const tickets = new PrismaTicketRepository(prisma);
-const llm = buildLlm();
+const llm = buildLlm((reason) => console.warn(`[llm] ${reason}`));
 const gitHub = new GitHubRestAdapter({ token: github.token });
 
 const delivery = new OpenPullRequestUseCase(tickets, gitHub, {

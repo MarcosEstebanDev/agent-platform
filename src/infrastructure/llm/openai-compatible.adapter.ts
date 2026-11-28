@@ -1,5 +1,6 @@
 import {
   LlmToolCallRejectedError,
+  LlmUnavailableError,
   type LlmMessage,
   type LlmPort,
   type LlmResponse,
@@ -101,14 +102,20 @@ export class OpenAiCompatibleAdapter implements LlmPort {
   }
 
   private async post(path: string, body: unknown): Promise<Response> {
-    const res = await fetch(`${this.baseUrl}${path}`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${this.config.apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-    });
+    let res: Response;
+    try {
+      res = await fetch(`${this.baseUrl}${path}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.config.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      });
+    } catch (err) {
+      // Sin respuesta: proveedor caido o local apagado (Ollama sin levantar).
+      throw new LlmUnavailableError(`${this.baseUrl} no responde: ${String(err)}`);
+    }
 
     if (res.ok) return res;
 
@@ -116,7 +123,9 @@ export class OpenAiCompatibleAdapter implements LlmPort {
     const rejected = toolCallRejection(res.status, text);
     if (rejected) throw new LlmToolCallRejectedError(rejected);
     const hint = errorHint(res.status, this.config.model);
-    throw new Error(`${this.baseUrl} → ${res.status}${hint}\n${text}`);
+    const message = `${this.baseUrl} → ${res.status}${hint}\n${text}`;
+    if (isUnavailable(res.status)) throw new LlmUnavailableError(message, res.status);
+    throw new Error(message);
   }
 }
 
@@ -137,6 +146,11 @@ export function toolCallRejection(status: number, body: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Transitorio: rate limit o el proveedor con problemas propios. */
+export function isUnavailable(status: number): boolean {
+  return status === 429 || status >= 500;
 }
 
 function errorHint(status: number, model: string): string {

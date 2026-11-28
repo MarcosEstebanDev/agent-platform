@@ -55,6 +55,24 @@ export class LlmToolCallRejectedError extends Error {
   }
 }
 
+/**
+ * El proveedor no puede atender ahora: rate limit (429), caida (5xx) o red.
+ *
+ * Es transitorio y no tiene nada que ver con lo que pidio el modelo: es lo
+ * que habilita caer a otro proveedor (ADR 0017). Una key invalida o un modelo
+ * inexistente NO son esto: reintentar en otro lado no los arregla.
+ */
+export class LlmUnavailableError extends Error {
+  constructor(
+    message: string,
+    /** Codigo HTTP, o undefined si ni siquiera hubo respuesta. */
+    readonly status?: number,
+  ) {
+    super(message);
+    this.name = 'LlmUnavailableError';
+  }
+}
+
 export interface LlmPort {
   /** Nombre legible del modelo, para logs y trazas. */
   readonly modelName: string;

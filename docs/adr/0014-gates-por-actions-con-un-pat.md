@@ -54,8 +54,11 @@ en Read-only.
   externas (SonarCloud, Codecov) publican check runs que el PAT no puede leer,
   y `GATES_NON_BLOCKING` sobre ellos no tiene efecto. Para leerlos hace falta
   una GitHub App.
-- ⚠️ Los jobs no traen `output.title/summary`, así que el feedback del
-  reintento tiene el nombre y la conclusión del job, pero no el resumen.
+- ~~Los jobs no traen `output.title/summary`~~ **Actualizado 2026-11-27:**
+  para los jobs en rojo se baja el log (`/actions/jobs/{id}/logs`, con el mismo
+  *Actions: Read-only*) y se extrae el pedazo con el error real
+  ([job-log.ts](../../src/infrastructure/github/job-log.ts)). Con solo `✗ test`
+  un modelo local de 3B falló 3 veces seguidas sin poder ver la causa.
 - Dos o tres requests por barrido en vez de uno (PR + runs + jobs por run).
   Con el poller cada 60 s no pesa.
 

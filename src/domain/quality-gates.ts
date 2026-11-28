@@ -61,6 +61,11 @@ export function evaluateChecks(checks: CheckRun[], policy: GatePolicy = {}): Gat
 export type GateFailureCause = 'checks_failed' | 'checks_timeout';
 
 const MAX_SUMMARY = 300;
+/**
+ * Un extracto de log (varias lineas) es mas largo que un resumen, y aplastarlo
+ * a una linea de 300 caracteres corta justo la parte que explica el error.
+ */
+const MAX_LOG_EXCERPT = 900;
 
 /**
  * Lo que se le dice al agente en el reintento.
@@ -83,11 +88,14 @@ export function formatGateFeedback(
   for (const c of checks) {
     const mark = isRed(c) ? '✗' : c.status !== 'completed' ? '…' : '✓';
     const summary = c.summary?.trim();
-    lines.push(
-      summary && isRed(c)
-        ? `  ${mark} ${c.name} — ${truncate(summary.replace(/\s+/g, ' '), MAX_SUMMARY)}`
-        : `  ${mark} ${c.name}`,
-    );
+    if (!summary || !isRed(c)) {
+      lines.push(`  ${mark} ${c.name}`);
+    } else if (summary.includes('\n')) {
+      lines.push(`  ${mark} ${c.name}:`);
+      for (const l of truncate(summary, MAX_LOG_EXCERPT).split('\n')) lines.push(`      ${l}`);
+    } else {
+      lines.push(`  ${mark} ${c.name} — ${truncate(summary.replace(/\s+/g, ' '), MAX_SUMMARY)}`);
+    }
   }
 
   lines.push('', 'Corregí la causa. No modifiques los tests para hacerlos pasar.');

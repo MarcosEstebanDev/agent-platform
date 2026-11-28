@@ -40,3 +40,11 @@ test('un 429 o un 5xx nunca es rechazo del tool call', () => {
 test('un cuerpo que no es JSON no es un rechazo', () => {
   assert.equal(toolCallRejection(400, '<html>Bad Request</html>'), null);
 });
+
+test('429 y 5xx son transitorios (habilitan el respaldo); 4xx no', async () => {
+  const { isUnavailable } = await import('./openai-compatible.adapter.js');
+  assert.equal(isUnavailable(429), true);
+  assert.equal(isUnavailable(503), true);
+  assert.equal(isUnavailable(401), false);
+  assert.equal(isUnavailable(404), false);
+});

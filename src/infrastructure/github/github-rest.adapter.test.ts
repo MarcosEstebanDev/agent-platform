@@ -361,3 +361,57 @@ test('fetchChecks no cae a Actions por errores que no son de permiso', async () 
   });
   assert.ok(!calls.some((c) => c.path.includes('/actions/')));
 });
+
+test('un job de Actions en rojo trae como resumen el error de su log', async () => {
+  const log = [
+    '2026-11-28T02:48:04Z ##[group]Run node --test',
+    '2026-11-28T02:48:04Z ##[endgroup]',
+    '2026-11-28T02:48:04Z # ReferenceError: require is not defined in ES module scope',
+    '2026-11-28T02:48:04Z not ok 1 - test/divide.test.js',
+    '2026-11-28T02:48:04Z ##[error]Process completed with exit code 1.',
+  ].join('\n');
+  const fetchFn: typeof fetch = async (input) => {
+    const path = new URL(String(input)).pathname;
+    const json = (status: number, body: unknown) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (path === `${R}/pulls/8`) return json(200, { head: { sha: 'head-sha' } });
+    if (path === `${R}/commits/head-sha/check-runs`) return json(403, { message: 'nope' });
+    if (path === `${R}/actions/runs`) return json(200, { workflow_runs: [{ id: 41 }] });
+    if (path === `${R}/actions/runs/41/jobs`) {
+      return json(200, {
+        jobs: [
+          { id: 7, name: 'test', status: 'completed', conclusion: 'failure' },
+          { id: 8, name: 'lint', status: 'completed', conclusion: 'success' },
+        ],
+      });
+    }
+    if (path === `${R}/actions/jobs/7/logs`) return new Response(log, { status: 200 });
+    return json(404, { message: 'Not Found' });
+  };
+  const adapter = new GitHubRestAdapter({ token: TOKEN, fetch: fetchFn });
+
+  const [test, lint] = await adapter.fetchChecks('marcos/sandbox', 8);
+
+  assert.match(test!.summary ?? '', /ReferenceError: require is not defined/);
+  assert.match(test!.summary ?? '', /not ok 1/);
+  // De los verdes no se baja nada: no hay nada que explicar.
+  assert.equal(lint!.summary, undefined);
+});
+
+test('si el log no se puede bajar, el check queda sin resumen y el veredicto no cambia', async () => {
+  const { adapter } = fakeGitHub({
+    [`GET ${R}/pulls/8`]: () => ({ status: 200, body: { head: { sha: 'head-sha' } } }),
+    [`GET ${R}/commits/head-sha/check-runs`]: CHECKS_403,
+    [`GET ${R}/actions/runs`]: () => ({ status: 200, body: { workflow_runs: [{ id: 41 }] } }),
+    [`GET ${R}/actions/runs/41/jobs`]: () => ({
+      status: 200,
+      body: { jobs: [{ id: 7, name: 'test', status: 'completed', conclusion: 'failure' }] },
+    }),
+    [`GET ${R}/actions/jobs/7/logs`]: () => ({ status: 410, body: { message: 'Gone' } }),
+  });
+
+  const [check] = await adapter.fetchChecks('marcos/sandbox', 8);
+
+  assert.equal(check!.conclusion, 'failure');
+  assert.equal(check!.summary, undefined);
+});

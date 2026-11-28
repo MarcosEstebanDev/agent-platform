@@ -9,6 +9,7 @@ import {
   type PullRequestRef,
   type VcsPort,
 } from '../../domain/ports/vcs.port.js';
+import { extractFailure } from './job-log.js';
 
 export interface GitHubRestOptions {
   /**
@@ -179,8 +180,9 @@ export class GitHubRestAdapter implements VcsPort, QualityGatePort {
    * Los jobs de GitHub Actions del commit, como checks.
    *
    * En Actions cada job publica un check run con su mismo nombre, asi que el
-   * resultado es el mismo que daria `check-runs`, salvo dos cosas: no se ven
-   * checks de apps externas (SonarCloud) y los jobs no traen resumen.
+   * resultado es el mismo que daria `check-runs`, salvo que no se ven checks
+   * de apps externas (SonarCloud). Los jobs no traen resumen: para los que
+   * fallaron, se saca del log el pedazo con el error real.
    */
   private async fetchActionsJobs(repo: string, sha: string): Promise<CheckRun[]> {
     let runs: { workflow_runs: Array<{ id: number }> };
@@ -204,15 +206,38 @@ export class GitHubRestAdapter implements VcsPort, QualityGatePort {
         `/repos/${repo}/actions/runs/${run.id}/jobs?per_page=100`,
       );
       for (const job of res.jobs) {
+        const conclusion = job.status === 'completed' ? job.conclusion : null;
         checks.push({
           name: job.name,
           status: jobStatus(job.status),
-          conclusion: job.status === 'completed' ? job.conclusion : null,
-          summary: undefined,
+          conclusion,
+          summary: isFailure(conclusion) ? await this.failureFromLog(repo, job.id) : undefined,
         });
       }
     }
     return checks;
+  }
+
+  /**
+   * El error real de un job, sacado de su log. Best effort: si el log no se
+   * puede bajar, el check queda sin resumen. El veredicto ya esta decidido
+   * por la conclusion; esto solo mejora el feedback del reintento.
+   */
+  private async failureFromLog(repo: string, jobId: number): Promise<string | undefined> {
+    try {
+      // GitHub responde 302 a una URL firmada de otro host. fetch sigue el
+      // redirect y no reenvia el Authorization a otro origen.
+      const res = await this.fetchFn(`${this.baseUrl}/repos/${repo}/actions/jobs/${jobId}/logs`, {
+        headers: {
+          authorization: `Bearer ${this.options.token}`,
+          'x-github-api-version': '2022-11-28',
+        },
+      });
+      if (!res.ok) return undefined;
+      return extractFailure(await res.text()) ?? undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   // ─── HTTP ─────────────────────────────────────────────────────────────────
@@ -296,10 +321,15 @@ interface GitHubCheckRun {
 }
 
 interface GitHubJob {
+  id: number;
   name: string;
   /** Actions suma estados que un check run no tiene (waiting, pending...). */
   status: string;
   conclusion: CheckConclusion | null;
+}
+
+function isFailure(conclusion: CheckConclusion | null): boolean {
+  return conclusion === 'failure' || conclusion === 'timed_out';
 }
 
 /** Todo lo que no termino ni esta corriendo es, para el gate, "en cola". */
