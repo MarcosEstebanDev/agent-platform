@@ -34,6 +34,7 @@ Una spec puede describir algo que todavía no existe; un ADR nunca.
 | [0018](adr/0018-el-sandbox-se-siembra-con-el-repo.md) | El sandbox se siembra con el repo y el export es un diff | Aceptada |
 | [0019](adr/0019-los-borrados-viajan-aparte.md) | Los borrados viajan como lista aparte | Aceptada |
 | [0020](adr/0020-red-solo-para-instalar.md) | Red solo para instalar, cortada antes del agente | Aceptada |
+| [0021](adr/0021-linea-de-base-fuera-del-sandbox.md) | La línea de base vive fuera del sandbox y el export mira ctime | Aceptada |
 
 ## Comportamiento (Spec)
 

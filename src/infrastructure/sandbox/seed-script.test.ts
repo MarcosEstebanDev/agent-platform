@@ -29,12 +29,16 @@ function posix(path: string): string {
     : path;
 }
 
-function bash(script: string, input?: Buffer): string {
+function bashBytes(script: string, input?: Buffer): Buffer {
   const r = spawnSync('bash', ['-c', script], { input, encoding: 'buffer' });
   if (r.status !== 0) {
     throw new Error(`bash salio ${r.status}: ${r.stderr.toString()}`);
   }
-  return r.stdout.toString('utf8');
+  return r.stdout;
+}
+
+function bash(script: string, input?: Buffer): string {
+  return bashBytes(script, input).toString('utf8');
 }
 
 /**
@@ -62,13 +66,19 @@ function scenario() {
   const dir = mkdtempSync(join(tmpdir(), 'seed-'));
   const root = posix(dir);
   const workspace = `${root}/workspace`;
-  const manifest = `${root}/manifest`;
-  const seeded = parseSeedOutput(
-    bash(buildSeedScript(workspace, manifest), githubTarball(root)),
-  );
-  const exportNow = () =>
-    parseExportOutput(bash(buildExportScript({}, workspace, manifest)));
-  return { dir, workspace, seeded, exportNow, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+  const out = parseSeedOutput(bashBytes(buildSeedScript(workspace), githubTarball(root)));
+  // La linea de base vuelve al export por stdin, como hace el adapter.
+  const exportWith = (options = {}) =>
+    parseExportOutput(bash(buildExportScript(options, workspace, out.time), out.manifest));
+  return {
+    dir,
+    workspace,
+    seeded: out.files,
+    manifest: out.manifest,
+    exportNow: () => exportWith(),
+    exportWith,
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+  };
 }
 
 test('la siembra abre el tarball sin el directorio de GitHub y lista lo sembrado', { skip: !hasBash }, () => {
@@ -116,9 +126,7 @@ test('los archivos sin cambios no consumen el presupuesto de bytes', { skip: !ha
     bash(`printf 'nuevo' > '${s.workspace}/nuevo.txt'`);
 
     // Techo de 5 bytes: entra justo "nuevo". Si package.json contara, no.
-    const out = parseExportOutput(
-      bash(buildExportScript({ maxTotalBytes: 5 }, s.workspace, `${posix(s.dir)}/manifest`)),
-    );
+    const out = s.exportWith({ maxTotalBytes: 5 });
 
     assert.deepEqual(out.files.map((f) => f.path), ['nuevo.txt']);
     assert.equal(out.truncated, false);
@@ -170,9 +178,7 @@ test('los borrados no consumen presupuesto de bytes', { skip: !hasBash }, () => 
   try {
     bash(`rm '${s.workspace}/package.json'; printf 'nuevo' > '${s.workspace}/nuevo.txt'`);
 
-    const out = parseExportOutput(
-      bash(buildExportScript({ maxTotalBytes: 5 }, s.workspace, `${posix(s.dir)}/manifest`)),
-    );
+    const out = s.exportWith({ maxTotalBytes: 5 });
 
     assert.deepEqual(out.files.map((f) => f.path), ['nuevo.txt']);
     assert.deepEqual(out.deleted, ['package.json']);
@@ -203,4 +209,49 @@ test('sin manifest no hay borrados posibles', { skip: !hasBash }, () => {
   } finally {
     s.cleanup();
   }
+});
+
+// ─── Linea de base fuera del container (ADR 0021) ───────────────────────────
+
+test('la siembra no escribe nada fuera del workspace', { skip: !hasBash }, () => {
+  const s = scenario();
+  try {
+    // Antes el manifest vivia en /tmp, al alcance de un `rm -rf /tmp/*` del
+    // agente. Ahora vuelve por stdout y lo guarda el orquestador.
+    const afuera = bash(`ls -A '${posix(s.dir)}'`).split('\n').filter(Boolean).sort();
+    assert.deepEqual(afuera, ['src', 'workspace']);
+    const records = s.manifest.toString('utf8').split(String.fromCharCode(0)).filter(Boolean);
+    assert.equal(records.length, 3);
+    for (const r of records) assert.match(r, /^[0-9a-f]{40}[-x] \S/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('reescribir un archivo con el mismo contenido no lo exporta', { skip: !hasBash }, () => {
+  const s = scenario();
+  try {
+    bash(`cd '${s.workspace}' && cat src/sum.js > x && mv x src/sum.js`);
+
+    assert.deepEqual(s.exportNow().files, []);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('un cambio no se esconde volviendo atras la fecha del archivo', { skip: !hasBash }, () => {
+  const s = scenario();
+  try {
+    // `touch -d` cambia mtime; el export mira ctime, que no se puede falsear.
+    bash(`cd '${s.workspace}' && printf 'cambiado' > src/sum.js && touch -d '2000-01-01' src/sum.js`);
+
+    assert.deepEqual(s.exportNow().files.map((f) => f.path), ['src/sum.js']);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('la hora de la siembra no puede inyectar shell', () => {
+  const script = buildExportScript({}, '/workspace', "1'; rm -rf / #");
+  assert.doesNotMatch(script, /rm -rf/);
 });
