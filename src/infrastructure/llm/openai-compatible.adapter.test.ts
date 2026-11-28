@@ -123,3 +123,102 @@ test('objetos seguidos con texto suelto en el medio siguen siendo texto', async 
   const one = '{"name": "bash", "arguments": {"command": "ls"}}';
   assert.deepEqual(parseTextToolCalls(`${one}\nY despues:\n${one}`, TOOLS), []);
 });
+
+// ─── Groq 2026-11-28: prosa en vez de tool call, y 429 por minuto ───────────
+
+test('400 output_parse_failed (prosa en vez de tool call) es un rechazo, con lo que escribio', () => {
+  // Literal de agent_runs.error de la verificacion real.
+  const body = JSON.stringify({
+    error: {
+      message:
+        "Parsing failed. The model generated output that could not be parsed. Please adjust your prompt. See 'failed_generation' for more details.",
+      type: 'invalid_request_error',
+      code: 'output_parse_failed',
+      failed_generation:
+        "We need to make it executable and add script entry to package.json. Let's chmod +x.",
+    },
+  });
+  const reason = toolCallRejection(400, body) ?? '';
+  assert.match(reason, /llama a una tool/);
+  assert.match(reason, /Let's chmod \+x/);
+});
+
+test('el tiempo de espera de un 429 sale del header o del cuerpo de Groq', async () => {
+  const { retryAfterMs } = await import('./openai-compatible.adapter.js');
+  assert.equal(retryAfterMs('3', ''), 3000);
+  assert.equal(retryAfterMs(null, 'Please try again in 8.25s. Need more tokens?'), 8250);
+  assert.equal(retryAfterMs(null, 'Please try again in 2m30.5s.'), 150_500);
+  assert.equal(retryAfterMs(null, 'Rate limit reached'), null);
+});
+
+/** Un fetch falso que devuelve las respuestas en orden. */
+function scriptedFetch(responses: Array<() => Response>) {
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => responses[calls++]!()) as typeof fetch;
+  return { calls: () => calls, restore: () => (globalThis.fetch = original) };
+}
+
+const RATE_LIMITED = () =>
+  new Response(
+    JSON.stringify({ error: { message: 'Rate limit reached ... Please try again in 8.25s.', code: 'rate_limit_exceeded' } }),
+    { status: 429 },
+  );
+const OK = () =>
+  new Response(
+    JSON.stringify({ choices: [{ message: { content: 'listo' }, finish_reason: 'stop' }], usage: {} }),
+    { status: 200 },
+  );
+
+async function adapter(waits: number[]) {
+  const { OpenAiCompatibleAdapter } = await import('./openai-compatible.adapter.js');
+  return new OpenAiCompatibleAdapter({
+    baseUrl: 'https://groq.test/v1',
+    apiKey: 'k',
+    model: 'm',
+    sleep: async (ms) => {
+      waits.push(ms);
+    },
+  });
+}
+
+test('un 429 corto se espera y se reintenta una vez, sin caer al respaldo', async () => {
+  const fake = scriptedFetch([RATE_LIMITED, OK]);
+  try {
+    const waits: number[] = [];
+    const res = await (await adapter(waits)).complete({ messages: [{ role: 'user', content: 'x' }], tools: [] });
+    assert.equal(res.text, 'listo');
+    assert.equal(fake.calls(), 2);
+    assert.ok(waits[0]! >= 8250 && waits[0]! < 9000, `espero ${waits[0]} ms`);
+  } finally {
+    fake.restore();
+  }
+});
+
+test('dos 429 seguidos no esperan para siempre: el segundo pasa al respaldo', async () => {
+  const { LlmUnavailableError } = await import('../../domain/ports/llm.port.js');
+  const fake = scriptedFetch([RATE_LIMITED, RATE_LIMITED]);
+  try {
+    const waits: number[] = [];
+    await assert.rejects(
+      (await adapter(waits)).complete({ messages: [{ role: 'user', content: 'x' }], tools: [] }),
+      (err: unknown) => err instanceof LlmUnavailableError,
+    );
+    assert.equal(waits.length, 1);
+  } finally {
+    fake.restore();
+  }
+});
+
+test('un 429 que pide minutos (cuota diaria) no se espera', async () => {
+  const fake = scriptedFetch([
+    () => new Response(JSON.stringify({ error: { message: 'Please try again in 14m2s.' } }), { status: 429 }),
+  ]);
+  try {
+    const waits: number[] = [];
+    await assert.rejects((await adapter(waits)).complete({ messages: [{ role: 'user', content: 'x' }], tools: [] }));
+    assert.deepEqual(waits, []);
+  } finally {
+    fake.restore();
+  }
+});
