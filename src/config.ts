@@ -27,19 +27,36 @@ export function buildLlm(onFallback?: (reason: string) => void): LlmPort {
     model: process.env.LLM_MODEL ?? 'openai/gpt-oss-120b',
   });
 
-  // Respaldo opcional (ADR 0017). Sin LLM_FALLBACK_MODEL, todo igual que antes.
-  const fallbackModel = process.env.LLM_FALLBACK_MODEL;
-  if (!fallbackModel) return primary;
-  const fallback = new OpenAiCompatibleAdapter({
-    baseUrl: process.env.LLM_FALLBACK_BASE_URL ?? 'http://localhost:11434/v1',
-    // Ollama no valida la key, pero el header tiene que ir.
-    apiKey: process.env.LLM_FALLBACK_API_KEY ?? 'ollama',
-    model: fallbackModel,
-  });
-  return new FallbackLlmAdapter(primary, fallback, {
-    cooldownMs: Number(process.env.LLM_FALLBACK_COOLDOWN_MS ?? 60_000),
-    onFallback,
-  });
+  // Respaldos en cadena (ADR 0017): LLM_FALLBACK_* es el primero,
+  // LLM_FALLBACK_2_*, LLM_FALLBACK_3_*... los siguientes. Cada nivel contesta
+  // si el anterior no esta disponible. Sin ninguno, todo igual que antes.
+  const chain = readFallbackChain();
+  if (chain.length === 0) return primary;
+  const cooldownMs = Number(process.env.LLM_FALLBACK_COOLDOWN_MS ?? 60_000);
+  // Se arma desde el ultimo: Fallback(principal, Fallback(2do, 3ro)).
+  const tail = chain.reduceRight<LlmPort | null>(
+    (rest, next) => (rest ? new FallbackLlmAdapter(next, rest, { cooldownMs, onFallback }) : next),
+    null,
+  )!;
+  return new FallbackLlmAdapter(primary, tail, { cooldownMs, onFallback });
+}
+
+/** Hasta 5 niveles de respaldo: LLM_FALLBACK_*, LLM_FALLBACK_2_*, ... */
+function readFallbackChain(): LlmPort[] {
+  const chain: LlmPort[] = [];
+  for (const prefix of ['LLM_FALLBACK', 'LLM_FALLBACK_2', 'LLM_FALLBACK_3', 'LLM_FALLBACK_4', 'LLM_FALLBACK_5']) {
+    const model = process.env[`${prefix}_MODEL`];
+    if (!model) break;
+    chain.push(
+      new OpenAiCompatibleAdapter({
+        baseUrl: process.env[`${prefix}_BASE_URL`] ?? 'http://localhost:11434/v1',
+        // Ollama no valida la key, pero el header tiene que ir.
+        apiKey: process.env[`${prefix}_API_KEY`] ?? 'ollama',
+        model,
+      }),
+    );
+  }
+  return chain;
 }
 
 export function buildSandboxFactory(): DockerSandboxFactory {
