@@ -314,6 +314,8 @@ export class FakeSandbox implements SandboxPort {
    * agente que hizo algo.
    */
   files: WorkspaceFile[] = [{ path: 'out.txt', content: 'ok', bytes: 2 }];
+  /** Archivos sembrados que "borro el agente". */
+  deleted: string[] = [];
   /** Para probar que un rescate fallido no tumba la corrida. */
   exportFails?: Error;
   /** Cuantos archivos habia cuando se exporto: prueba el orden extraer->apagar. */
@@ -361,6 +363,7 @@ export class FakeSandbox implements SandboxPort {
       skipped: [],
       totalBytes: this.files.reduce((sum, f) => sum + f.bytes, 0),
       truncated: false,
+      deleted: [...this.deleted],
     };
   }
 
@@ -409,7 +412,10 @@ export class FakeSandboxJanitor implements SandboxJanitorPort {
  */
 export class FakeVcs implements VcsPort {
   /** rama -> commits, en orden. */
-  readonly branches = new Map<string, Array<{ message: string; files: CommitFile[] }>>();
+  readonly branches = new Map<
+    string,
+    Array<{ message: string; files: CommitFile[]; deletions: string[] }>
+  >();
   readonly pullRequests: Array<PullRequestRef & { branch: string; title: string; body: string }> =
     [];
   readonly accessChecks: string[] = [];
@@ -425,7 +431,7 @@ export class FakeVcs implements VcsPort {
 
   /** Simula ramas que ya existen en el repo y no son nuestras. */
   seedBranch(branch: string): void {
-    this.branches.set(branch, [{ message: 'ajeno', files: [] }]);
+    this.branches.set(branch, [{ message: 'ajeno', files: [], deletions: [] }]);
   }
 
   async checkAccess(repo: string): Promise<void> {
@@ -445,6 +451,7 @@ export class FakeVcs implements VcsPort {
     base: string;
     message: string;
     files: CommitFile[];
+    deletions?: string[];
     createOnly: boolean;
   }): Promise<{ sha: string }> {
     if (this.failCommit) throw this.failCommit;
@@ -453,7 +460,7 @@ export class FakeVcs implements VcsPort {
       throw new VcsError('branch_exists', `La rama ${input.branch} ya existe`);
     }
     const commits = existing ?? [];
-    commits.push({ message: input.message, files: input.files });
+    commits.push({ message: input.message, files: input.files, deletions: input.deletions ?? [] });
     this.branches.set(input.branch, commits);
     return { sha: `sha-${input.branch}-${commits.length}` };
   }

@@ -49,6 +49,8 @@ export type AgentEvent =
   | {
       type: 'artifact';
       files: number;
+      /** Archivos sembrados que el agente borro. Falta en trazas viejas. */
+      deleted?: number;
       bytes: number;
       truncated: boolean;
       /** Presente solo si la extraccion fallo. La corrida no se cae por esto. */

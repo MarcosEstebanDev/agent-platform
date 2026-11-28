@@ -57,3 +57,14 @@ test('la rama sale del id del ticket', () => {
   assert.equal(branchFor('abc-123'), 'feature/TICKET-abc-123');
   assert.equal(branchFor('abc-123', 2), 'feature/TICKET-abc-123-2');
 });
+
+test('los borrados se cuentan y se listan aparte', () => {
+  const body = buildPullRequestBody({ ...BASE, deleted: ['src/legacy.js'], events: [] });
+
+  assert.match(body, /1 archivo borrado/);
+  assert.match(body, /### Archivos borrados\n\n- `src\/legacy.js`/);
+});
+
+test('sin borrados no aparece la seccion', () => {
+  assert.doesNotMatch(buildPullRequestBody({ ...BASE, events: [] }), /borrad/);
+});

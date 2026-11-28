@@ -11,7 +11,10 @@ const SECRET = 'github_pat_SECRETO_que_no_debe_filtrarse';
  * Un ticket en IN_PROGRESS con una corrida terminada y su trabajo rescatado:
  * el estado exacto en que RunTicketUseCase le pasa la posta a este caso de uso.
  */
-async function build(files = [{ path: 'calc.mjs', content: 'export {}', bytes: 9 }]) {
+async function build(
+  files = [{ path: 'calc.mjs', content: 'export {}', bytes: 9 }],
+  deleted: string[] = [],
+) {
   const tickets = new FakeTicketRepository();
   const vcs = new FakeVcs();
   const useCase = new OpenPullRequestUseCase(tickets, vcs, {
@@ -45,6 +48,7 @@ async function build(files = [{ path: 'calc.mjs', content: 'export {}', bytes: 9
     skipped: [],
     totalBytes: files.reduce((s, f) => s + f.bytes, 0),
     truncated: false,
+    deleted,
   });
 
   return { tickets, vcs, useCase, runId: run.id };
@@ -214,4 +218,50 @@ test('preflight: un repo inaccesible se detecta sin tocar nada mas', async () =>
 
   await assert.rejects(() => useCase.preflight(), /No existe marcos\/sandbox/);
   assert.deepEqual(vcs.accessChecks, [REPO]);
+});
+
+// ─── Borrados (ADR 0019) ────────────────────────────────────────────────────
+
+test('un PR que solo borra es legitimo: commitea el borrado y abre el PR', async () => {
+  const { tickets, vcs, useCase, runId } = await build([], ['legacy.mjs']);
+
+  const result = await useCase.execute('T-1', runId);
+
+  assert.equal(result.ok, true);
+  const commits = vcs.branches.get('feature/TICKET-T-1')!;
+  assert.deepEqual(commits[0]!.files, []);
+  assert.deepEqual(commits[0]!.deletions, ['legacy.mjs']);
+  assert.match(vcs.pullRequests[0]!.body, /### Archivos borrados\n\n- `legacy.mjs`/);
+  assert.equal((await tickets.findById('T-1'))?.status, 'PR_OPEN');
+});
+
+test('borrados y cambios viajan en el mismo commit', async () => {
+  const { vcs, useCase, runId } = await build(undefined, ['old.mjs']);
+
+  await useCase.execute('T-1', runId);
+
+  const [commit] = vcs.branches.get('feature/TICKET-T-1')!;
+  assert.deepEqual(commit!.files.map((f) => f.path), ['calc.mjs']);
+  assert.deepEqual(commit!.deletions, ['old.mjs']);
+});
+
+test('en un ciclo de correccion los borrados tambien van a la rama existente', async () => {
+  const { tickets, vcs, useCase, runId } = await build([], ['old.mjs']);
+  await useCase.execute('T-1', runId);
+  // El camino real del reintento por gates, con el PR abierto y la rama.
+  for (const [from, to] of [
+    ['PR_OPEN', 'CHECKS_RUNNING'],
+    ['CHECKS_RUNNING', 'CHANGES_REQUESTED'],
+    ['CHANGES_REQUESTED', 'ASSIGNED'],
+    ['ASSIGNED', 'IN_PROGRESS'],
+  ] as const) {
+    await tickets.transition('T-1', from, to);
+  }
+
+  const result = await useCase.execute('T-1', runId);
+
+  assert.equal(result.ok, true);
+  const commits = vcs.branches.get('feature/TICKET-T-1')!;
+  assert.equal(commits.length, 2);
+  assert.deepEqual(commits[1]!.deletions, ['old.mjs']);
 });

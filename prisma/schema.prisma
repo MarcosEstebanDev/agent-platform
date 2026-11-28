@@ -97,6 +97,8 @@ model RunArtifact {
   files Json
   /// [{ path, bytes, reason }] — lo que quedó afuera, y por qué.
   skipped    Json
+  /// [path] — archivos sembrados que el agente borró (ADR 0019).
+  deleted    Json     @default("[]")
   fileCount  Int      @map("file_count")
   totalBytes Int      @map("total_bytes")
   truncated  Boolean  @default(false)

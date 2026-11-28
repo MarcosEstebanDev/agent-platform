@@ -363,6 +363,26 @@ test('el rescate queda en la traza, para explicar un PR vacio', async () => {
   assert.equal(evento.bytes, 4);
 });
 
+test('los borrados del agente se persisten, cuentan en la traza y llegan al commit', async () => {
+  const { tickets, vcs, useCase } = build([textResponse('listo')], (sandbox) => {
+    sandbox.files = [];
+    sandbox.deleted = ['src/legacy.js'];
+  });
+  tickets.seed('BACKLOG');
+
+  const result = await useCase.execute('T-1');
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+
+  assert.equal(result.artifact.deleted, 1);
+  assert.deepEqual((await tickets.getRunArtifact(result.runId))?.deleted, ['src/legacy.js']);
+  const evento = tickets.events.map((e) => e.event).findLast((e) => e.type === 'artifact');
+  assert.ok(evento && evento.type === 'artifact');
+  assert.equal(evento.deleted, 1);
+  assert.equal(result.delivery?.ok, true, 'solo borrar tambien abre PR');
+  assert.deepEqual([...vcs.branches.values()][0]![0]!.deletions, ['src/legacy.js']);
+});
+
 test('un rescate fallido NO convierte una corrida exitosa en falla', async () => {
   const { tickets, useCase } = build([textResponse('listo')], (sandbox) => {
     sandbox.exportFails = new Error('docker exec murio');

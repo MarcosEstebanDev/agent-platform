@@ -118,17 +118,20 @@ export class OpenPullRequestUseCase {
     const artifact = run ? await this.tickets.getRunArtifact(run.id) : null;
 
     // ADR 0010 lo anticipaba: el rescate informa, el flujo del PR decide. Y
-    // sin archivos no hay nada que proponer.
-    if (!run || !artifact || artifact.files.length === 0) {
+    // sin archivos ni borrados no hay nada que proponer. Un PR que solo borra
+    // es un cambio legitimo (ADR 0019).
+    const deletions = artifact?.deleted ?? [];
+    if (!run || !artifact || (artifact.files.length === 0 && deletions.length === 0)) {
       return this.fail(
         ticket,
         'no_artifact',
-        'Sin artefacto: la corrida no dejo archivos que commitear (mira la traza).',
+        'Sin artefacto: la corrida no dejo cambios que commitear (mira la traza).',
       );
     }
 
     // ─── 1. Push ────────────────────────────────────────────────────────────
     const files = artifact.files.map((f) => ({ path: f.path, content: f.content }));
+    const changes = { files, deletions };
     const commitMessage = `TICKET-${ticket.id}: ${ticket.title}\n\nCorrida ${run.id} (${run.model})`;
     let branch = ticket.branch;
 
@@ -140,7 +143,7 @@ export class OpenPullRequestUseCase {
 
     try {
       if (branch === null) {
-        branch = await this.pushNewBranch(ticket.id, commitMessage, files);
+        branch = await this.pushNewBranch(ticket.id, commitMessage, changes);
         // Se guarda YA, antes del PR. Es lo que permite reintentar el PR sin
         // reejecutar al agente.
         await this.tickets.updateDelivery(ticket.id, { branch });
@@ -150,7 +153,7 @@ export class OpenPullRequestUseCase {
           branch,
           base: this.config.base,
           message: commitMessage,
-          files,
+          ...changes,
           createOnly: false,
         });
       }
@@ -177,6 +180,7 @@ export class OpenPullRequestUseCase {
             ticket,
             run,
             files: files.map((f) => f.path),
+            deleted: deletions,
             skipped: artifact.skipped,
             events: await this.tickets.listEvents(run.id, { limit: 500 }),
           }),
@@ -210,7 +214,7 @@ export class OpenPullRequestUseCase {
   private async pushNewBranch(
     ticketId: string,
     commitMessage: string,
-    files: Array<{ path: string; content: string }>,
+    changes: { files: Array<{ path: string; content: string }>; deletions: string[] },
   ): Promise<string> {
     const max = this.config.maxBranchAttempts ?? 5;
     for (let attempt = 1; ; attempt++) {
@@ -221,7 +225,7 @@ export class OpenPullRequestUseCase {
           branch,
           base: this.config.base,
           message: commitMessage,
-          files,
+          ...changes,
           createOnly: true,
         });
         return branch;

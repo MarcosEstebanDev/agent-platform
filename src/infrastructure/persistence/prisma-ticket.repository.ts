@@ -179,6 +179,7 @@ export class PrismaTicketRepository implements TicketRepositoryPort {
     const data = {
       files: artifact.files as unknown as object,
       skipped: artifact.skipped as unknown as object,
+      deleted: artifact.deleted,
       fileCount: artifact.files.length,
       totalBytes: artifact.totalBytes,
       truncated: artifact.truncated,
@@ -200,6 +201,8 @@ export class PrismaTicketRepository implements TicketRepositoryPort {
       createdAt: row.createdAt,
       files: row.files as unknown as WorkspaceFile[],
       skipped: row.skipped as unknown as SkippedFile[],
+      // Las filas de antes de ADR 0019 tienen el default `[]`.
+      deleted: (row.deleted as unknown as string[] | null) ?? [],
       totalBytes: row.totalBytes,
       truncated: row.truncated,
     };

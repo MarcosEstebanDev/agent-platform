@@ -75,6 +75,14 @@ preflight ──▶ start sandbox ──▶ snapshot del repo ──▶ sembrar 
   grande no puede consumir el techo de bytes con archivos que no cambiaron.
 - Sin siembra (sandbox suelto, `npm run run`), exporta todo como antes.
 
+### 6. Borrados ([ADR 0019](../adr/0019-los-borrados-viajan-aparte.md))
+
+- Un archivo sembrado que ya no está en `/workspace` sale en
+  `WorkspaceExport.deleted`. No consume presupuesto.
+- El commit lo borra (`sha: null` en el tree) y el cuerpo del PR lo lista en
+  "Archivos borrados".
+- Un artefacto con solo borrados abre PR: borrar código muerto es un cambio.
+
 ## Casos
 
 | Caso | Resultado |
@@ -84,13 +92,16 @@ preflight ──▶ start sandbox ──▶ snapshot del repo ──▶ sembrar 
 | El agente lee `package.json` y lo reescribe con un script más | El artefacto incluye `package.json` con los campos originales |
 | Reintento por gates (el ticket ya tiene rama) | Se siembra desde la rama del ticket, no desde la base |
 | El snapshot supera el techo o GitHub falla | La corrida termina en `error`, ticket en `FAILED`, motivo en `statusReason` |
+| El agente borra `src/legacy.js` con `rm` | El PR lo borra y lo lista en "Archivos borrados" |
+| El agente solo borra, no escribe nada | Se abre el PR igual: no es `no_artifact` |
+| El agente borra `node_modules` | No aparece: lo podado nunca entró a la línea de base |
 | El agente no cambia nada | Artefacto vacío → `no_artifact` (spec 003), como hoy |
 
 ## Fuera de alcance (deuda conocida)
 
-- **Borrados.** Si el agente borra un archivo sembrado, el PR no lo borra. El
-  commit por Git Data API lo permitiría (`sha: null`), pero hoy no hay caso
-  real que lo pida.
+- ~~**Borrados.**~~ Resuelto por el [ADR 0019](../adr/0019-los-borrados-viajan-aparte.md).
+  Siguen afuera los renombres (salen como borrado + nuevo) y reemplazar un
+  archivo por un directorio con el mismo nombre.
 - **Dependencias.** El sandbox sigue sin red: `npm install` no corre. Un repo
   con dependencias necesita imagen propia o red controlada — es otra spec.
 - **Repos enormes.** El techo corta; no hay clon parcial ni sparse.
@@ -122,3 +133,16 @@ pidió `multiply(a, b)` con tests y un script `test:watch` en el `package.json`.
 
 La barandilla de `write_file` no se disparó porque el agente leyó todo antes.
 Está cubierta por los tests del loop.
+
+### Borrados (2026-11-28, ADR 0019)
+
+Contra el mismo repo y modelo, con `src/legacy.js` y su test agregados a `main`
+como código muerto. El ticket pidió borrarlos con `rm` y correr `npm test`.
+
+- El agente corrió `rm -f src/legacy.js test/legacy.test.js` y `npm test` en
+  verde, en 7 iteraciones.
+- [PR #9](https://github.com/MarcosEstebanDev/agent-platform-playground/pull/9):
+  el diff tiene **sólo** los dos borrados (−5 y −7 líneas), 0 archivos
+  escritos, y el cuerpo los lista en "Archivos borrados".
+- `run_artifacts.deleted` guardó las dos rutas. CI en verde → `DONE`.
+  `agent_events` sin rastros del PAT (0 filas).

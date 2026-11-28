@@ -54,6 +54,13 @@ export interface WorkspaceExport {
   totalBytes: number;
   /** `true` si algo quedó afuera. Atajo para no recorrer `skipped`. */
   truncated: boolean;
+  /**
+   * Archivos sembrados que el agente borró (ADR 0019). Lista aparte y no una
+   * marca en `files`: todo lo que lee `files` lo trata como contenido, y un
+   * consumidor que se olvide de filtrar commitearía un archivo vacío en vez
+   * de borrarlo. Sin siembra siempre viene vacía. No consume presupuesto.
+   */
+  deleted: string[];
 }
 
 /** Lo que quedo en el workspace despues de sembrarlo con el repo. */

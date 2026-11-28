@@ -136,3 +136,71 @@ test('sin manifest, el export trae todo: el comportamiento de antes', { skip: !h
     s.cleanup();
   }
 });
+
+// ─── Borrados (ADR 0019) ────────────────────────────────────────────────────
+
+test('un archivo sembrado que el agente borra sale como borrado, sin contenido', { skip: !hasBash }, () => {
+  const s = scenario();
+  try {
+    bash(`rm '${s.workspace}/src/sum.js' '${s.workspace}/src/mi archivo.txt'`);
+
+    const out = s.exportNow();
+
+    assert.deepEqual(out.deleted, ['src/mi archivo.txt', 'src/sum.js']);
+    assert.deepEqual(out.files, []);
+    assert.equal(out.truncated, false, 'un borrado no es algo que quedo afuera');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('borrar un directorio entero lista cada archivo sembrado que tenia', { skip: !hasBash }, () => {
+  const s = scenario();
+  try {
+    bash(`rm -rf '${s.workspace}/src'`);
+
+    assert.deepEqual(s.exportNow().deleted, ['src/mi archivo.txt', 'src/sum.js']);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('los borrados no consumen presupuesto de bytes', { skip: !hasBash }, () => {
+  const s = scenario();
+  try {
+    bash(`rm '${s.workspace}/package.json'; printf 'nuevo' > '${s.workspace}/nuevo.txt'`);
+
+    const out = parseExportOutput(
+      bash(buildExportScript({ maxTotalBytes: 5 }, s.workspace, `${posix(s.dir)}/manifest`)),
+    );
+
+    assert.deepEqual(out.files.map((f) => f.path), ['nuevo.txt']);
+    assert.deepEqual(out.deleted, ['package.json']);
+    assert.equal(out.truncated, false);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('lo podado no se reporta como borrado aunque desaparezca', { skip: !hasBash }, () => {
+  const s = scenario();
+  try {
+    // node_modules nunca entro al manifest: borrarlo no es un cambio del PR.
+    bash(`rm -rf '${s.workspace}/node_modules'`);
+
+    assert.deepEqual(s.exportNow().deleted, []);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('sin manifest no hay borrados posibles', { skip: !hasBash }, () => {
+  const s = scenario();
+  try {
+    bash(`rm '${s.workspace}/src/sum.js'`);
+
+    assert.deepEqual(parseExportOutput(bash(buildExportScript({}, s.workspace))).deleted, []);
+  } finally {
+    s.cleanup();
+  }
+});

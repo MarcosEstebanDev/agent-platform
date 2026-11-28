@@ -239,6 +239,8 @@ export class DockerSandbox implements SandboxPort {
  * El script que corre DENTRO del container para sacar el workspace.
  *
  * Emite una linea por archivo: `<ruta-b64> <bytes> <estado> [contenido-b64]`.
+ * Con siembra, cada archivo sembrado que ya no existe sale como
+ * `<ruta-b64> 0 deleted`.
  *
  * La ruta y el contenido van en base64 no por gusto: una ruta con espacios,
  * comillas o un salto de linea rompe cualquier parseo por delimitador, y un
@@ -273,6 +275,21 @@ export function buildExportScript(
     ? `if [ -f '${manifest}' ] && grep -qxF "$(sha1sum < "$f" | cut -d' ' -f1) $p64" '${manifest}'; then continue; fi`
     : '';
 
+  // Lo sembrado que ya no esta es un borrado (ADR 0019). Va DESPUES del
+  // recorrido y sin tocar `total`: un borrado no tiene contenido que viaje.
+  // El `x` protege la ruta de que $(...) le coma un salto de linea final.
+  const deletions = manifest
+    ? `
+    if [ -f '${manifest}' ]; then
+      while read -r _sha p64; do
+        [ -n "$p64" ] || continue
+        f="$(printf %s "$p64" | base64 -d; echo x)"
+        f="./\${f%x}"
+        if [ ! -e "$f" ] && [ ! -L "$f" ]; then echo "$p64 0 deleted"; fi
+      done < '${manifest}'
+    fi`
+    : '';
+
   return `
     cd ${root} 2>/dev/null || exit 0
     total=0
@@ -288,7 +305,7 @@ export function buildExportScript(
         total=$((total + sz))
         echo "$p64 $sz ok $(base64 -w0 < "$f")"
       fi
-    done
+    done${deletions}
   `;
 }
 
@@ -366,6 +383,7 @@ export function parseSeedOutput(stdout: string): string[] {
 export function parseExportOutput(stdout: string): WorkspaceExport {
   const files: WorkspaceFile[] = [];
   const skipped: SkippedFile[] = [];
+  const deleted: string[] = [];
   let totalBytes = 0;
 
   for (const line of stdout.split('\n')) {
@@ -376,6 +394,10 @@ export function parseExportOutput(stdout: string): WorkspaceExport {
     const path = Buffer.from(p64, 'base64').toString('utf8');
     const bytes = Number.parseInt(rawSize ?? '0', 10) || 0;
 
+    if (state === 'deleted') {
+      deleted.push(path);
+      continue;
+    }
     if (state === 'too_large' || state === 'budget') {
       skipped.push({ path, bytes, reason: state });
       continue;
@@ -395,5 +417,6 @@ export function parseExportOutput(stdout: string): WorkspaceExport {
   }
 
   files.sort((a, b) => a.path.localeCompare(b.path));
-  return { files, skipped, totalBytes, truncated: skipped.length > 0 };
+  deleted.sort((a, b) => a.localeCompare(b));
+  return { files, skipped, totalBytes, truncated: skipped.length > 0, deleted };
 }

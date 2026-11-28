@@ -21,6 +21,8 @@ import type {
 /** Qué sobrevivió al sandbox. Se informa aunque la extracción haya fallado. */
 export interface ArtifactOutcome {
   files: number;
+  /** Archivos sembrados que el agente borro (ADR 0019). */
+  deleted: number;
   bytes: number;
   truncated: boolean;
   error?: string;
@@ -153,7 +155,7 @@ export class RunTicketUseCase {
     const runStartedAt = Date.now();
 
     let summary: AgentRunSummary;
-    let artifact: ArtifactOutcome = { files: 0, bytes: 0, truncated: false };
+    let artifact: ArtifactOutcome = { files: 0, deleted: 0, bytes: 0, truncated: false };
     // Sin start() no hay nada que extraer, y exportFiles tiraria un error
     // que taparia el motivo real de la falla.
     let started = false;
@@ -264,6 +266,7 @@ export class RunTicketUseCase {
 
       const outcome: ArtifactOutcome = {
         files: exported.files.length,
+        deleted: exported.deleted.length,
         bytes: exported.totalBytes,
         truncated: exported.truncated,
       };
@@ -272,6 +275,7 @@ export class RunTicketUseCase {
     } catch (err) {
       const outcome: ArtifactOutcome = {
         files: 0,
+        deleted: 0,
         bytes: 0,
         truncated: false,
         error: err instanceof Error ? err.message : String(err),
