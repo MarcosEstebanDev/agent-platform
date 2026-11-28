@@ -175,6 +175,24 @@ export function narrateRunEvent(run: RunInfo, n: number, ev: RunEvent): ConsoleL
         tone: 'warn',
       }];
 
+    case 'dependencies_installed': {
+      const secs = `${(Number(p.durationMs ?? 0) / 1000).toFixed(1)} s`;
+      const net = p.offline ? '; el agente trabaja sin red' : '';
+      if (p.status === 'installed') {
+        return [{ ...base, icon: '📥', text: `Instala dependencias con npm ci (${secs})${net}`, tone: 'muted' }];
+      }
+      if (p.status === 'failed') {
+        return [{
+          ...base,
+          icon: '📥',
+          text: `Falla la instalación de dependencias (${secs})${net}: ${clip(String(p.detail ?? ''))}`,
+          tone: 'warn',
+        }];
+      }
+      // Saltear es lo normal en un repo sin dependencias: no merece una línea.
+      return [];
+    }
+
     case 'workspace_seeded':
       return [{
         ...base,

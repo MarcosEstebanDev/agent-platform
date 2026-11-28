@@ -33,6 +33,7 @@ Una spec puede describir algo que todavía no existe; un ADR nunca.
 | [0017](adr/0017-respaldo-local-del-llm.md) | Un LLM local de respaldo | Aceptada |
 | [0018](adr/0018-el-sandbox-se-siembra-con-el-repo.md) | El sandbox se siembra con el repo y el export es un diff | Aceptada |
 | [0019](adr/0019-los-borrados-viajan-aparte.md) | Los borrados viajan como lista aparte | Aceptada |
+| [0020](adr/0020-red-solo-para-instalar.md) | Red solo para instalar, cortada antes del agente | Aceptada |
 
 ## Comportamiento (Spec)
 
@@ -44,6 +45,7 @@ Una spec puede describir algo que todavía no existe; un ADR nunca.
 | [004](specs/004-gates-de-calidad.md) | Gates de calidad | 3 | Implementada y verificada |
 | [005](specs/005-despliegue.md) | Despliegue | 6 | Especificada |
 | [006](specs/006-el-agente-ve-el-repo.md) | El agente ve el repo | 3b | Implementada |
+| [007](specs/007-dependencias-sin-red.md) | Dependencias sin darle red al agente | 3c | Implementada |
 
 ## Cómo leer esto
 

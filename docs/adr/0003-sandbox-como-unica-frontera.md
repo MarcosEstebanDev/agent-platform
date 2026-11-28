@@ -50,6 +50,9 @@ Windows.
 
 - Sin red, el agente no puede `npm install`. Para tareas que lo necesiten hay
   que poner `SANDBOX_NETWORK=bridge`, **y eso levanta el techo de seguridad**.
+  *(Refinado por el [ADR 0020](0020-red-solo-para-instalar.md): las
+  dependencias del lockfile se instalan con red y la red se corta antes del
+  agente.)*
   Es una decisión consciente por entorno, no un default.
 - Un container por corrida cuesta ~1 s de arranque.
 - Al destruirse el container se pierden los archivos. La fase 2 necesita

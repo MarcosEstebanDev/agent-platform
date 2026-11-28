@@ -48,6 +48,9 @@ export function buildSandboxFactory(): DockerSandboxFactory {
     // Cualquier valor que no sea exactamente 'bridge' cae en 'none'. El
     // default inseguro nunca se activa por un typo.
     network: process.env.SANDBOX_NETWORK === 'bridge' ? 'bridge' : 'none',
+    // Mismo criterio al reves: solo 'off' exacto apaga la instalacion (ADR 0020).
+    install: process.env.SANDBOX_INSTALL === 'off' ? 'off' : 'lockfile',
+    installTimeoutMs: readInt('SANDBOX_INSTALL_TIMEOUT_MS'),
   });
 }
 

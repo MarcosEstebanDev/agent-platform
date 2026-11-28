@@ -82,6 +82,7 @@ export interface AgentEventRecord {
     | 'tool_call_rejected'
     | 'write_blocked'
     | 'workspace_seeded'
+    | 'dependencies_installed'
     | 'artifact'
     | 'done';
   payload: Record<string, unknown>;

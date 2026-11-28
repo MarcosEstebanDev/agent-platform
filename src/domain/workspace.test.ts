@@ -46,3 +46,43 @@ test('el task lleva la tarea, despues el workspace y al final el feedback', () =
   assert.equal(task, 'hacer X\n\n---\nel repo tiene Y\n\n---\nCI fallo');
   assert.equal(composeTask('hacer X', null), 'hacer X', 'sin extras queda igual');
 });
+
+test('con dependencias instaladas y sin red, el agente lo sabe', () => {
+  const text = describeWorkspace({
+    repo: 'r',
+    ref: 'main',
+    files: ['package.json'],
+    dependencies: { status: 'installed', offline: true },
+  });
+  assert.match(text, /ya estan instaladas \(npm ci\)/);
+  assert.match(text, /NO tiene red: no corras npm install/);
+});
+
+test('sin lockfile y sin red, solo se avisa que no hay red', () => {
+  const text = describeWorkspace({
+    repo: 'r',
+    ref: 'main',
+    files: ['a.js'],
+    dependencies: { status: 'skipped', offline: true },
+  });
+  assert.doesNotMatch(text, /instalad/);
+  assert.match(text, /NO tiene red/);
+});
+
+test('con red explicita (bridge) y nada que instalar, no se agrega nada', () => {
+  const base = { repo: 'r', ref: 'main', files: ['a.js'] };
+  assert.equal(
+    describeWorkspace({ ...base, dependencies: { status: 'skipped', offline: false } }),
+    describeWorkspace(base),
+  );
+});
+
+test('un install fallido se dice, para que el agente no lo descubra a ciegas', () => {
+  const text = describeWorkspace({
+    repo: 'r',
+    ref: 'main',
+    files: ['a.js'],
+    dependencies: { status: 'failed', offline: true },
+  });
+  assert.match(text, /fallo; puede faltar node_modules/);
+});

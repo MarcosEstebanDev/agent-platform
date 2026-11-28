@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import type {
+  DependencyInstall,
   ExecResult,
   ExportOptions,
   SandboxPort,
@@ -50,7 +51,18 @@ export interface DockerSandboxOptions {
    * trabajando — y lo que la base no puede juzgar, no se barre.
    */
   runId?: string;
+  /**
+   * `lockfile`: si el repo sembrado trae `package-lock.json`, se instala con
+   * red y la red se corta antes del agente (ADR 0020). `off`: no se instala.
+   * Default `off`: un sandbox suelto no tiene repo que instalar.
+   */
+  install?: 'off' | 'lockfile';
+  /** Techo de `npm ci`. Default 5 minutos. */
+  installTimeoutMs?: number;
 }
+
+/** Cuanto de la salida de `npm ci` se guarda si falla. */
+const INSTALL_DETAIL_CHARS = 1500;
 
 /**
  * Sandbox sobre Docker local.
@@ -66,6 +78,11 @@ export class DockerSandbox implements SandboxPort {
   private containerId: string | null = null;
   /** Desde que se siembra, el export filtra contra la linea de base. */
   private seeded = false;
+  /**
+   * El container tiene todavia la red del install (ADR 0020). Mientras sea
+   * true, nada de lo que pide el agente se ejecuta: falla cerrado.
+   */
+  private installNetwork = false;
   private readonly opts: Omit<Required<DockerSandboxOptions>, 'runId'> & {
     runId?: string;
   };
@@ -78,6 +95,8 @@ export class DockerSandbox implements SandboxPort {
       cpus: options.cpus ?? '2',
       timeoutMs: options.timeoutMs ?? 120_000,
       runId: options.runId,
+      install: options.install ?? 'off',
+      installTimeoutMs: options.installTimeoutMs ?? 300_000,
     };
   }
 
@@ -93,6 +112,10 @@ export class DockerSandbox implements SandboxPort {
     }
 
     const name = `agent-sbx-${randomUUID().slice(0, 8)}`;
+    // Con `none` + install, el container nace con red SOLO para `npm ci`;
+    // installDependencies() la corta antes de que el agente ejecute nada.
+    const installNetwork = this.opts.network === 'none' && this.opts.install === 'lockfile';
+    const network = installNetwork ? 'bridge' : this.opts.network;
     // -w crea el directorio si no existe. `sleep infinity` mantiene vivo el
     // container para poder hacerle exec varias veces.
     const { stdout } = await run(
@@ -101,7 +124,7 @@ export class DockerSandbox implements SandboxPort {
         'run', '-d', '--rm',
         '--name', name,
         ...(this.opts.runId ? ['--label', `${RUN_LABEL}=${this.opts.runId}`] : []),
-        '--network', this.opts.network,
+        '--network', network,
         '--memory', this.opts.memory,
         '--cpus', this.opts.cpus,
         '-w', '/workspace',
@@ -112,15 +135,23 @@ export class DockerSandbox implements SandboxPort {
     );
 
     this.containerId = stdout.trim();
+    this.installNetwork = installNetwork;
   }
 
+  /** Lo que pide el agente. Nunca con la red del install. */
   async exec(command: string): Promise<ExecResult> {
+    this.requireIsolated();
+    return this.run(command, this.opts.timeoutMs);
+  }
+
+  /** Comandos propios del adapter (export, install), con su timeout. */
+  private async run(command: string, timeoutMs: number): Promise<ExecResult> {
     const id = this.requireContainer();
     try {
       const { stdout, stderr } = await run(
         'docker',
         ['exec', '-w', '/workspace', id, 'bash', '-c', command],
-        { timeout: this.opts.timeoutMs, maxBuffer: 10 * 1024 * 1024 },
+        { timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024 },
       );
       return { stdout, stderr, exitCode: 0 };
     } catch (err) {
@@ -129,7 +160,7 @@ export class DockerSandbox implements SandboxPort {
       if (e.killed) {
         return {
           stdout: e.stdout ?? '',
-          stderr: `Comando cancelado por timeout (${this.opts.timeoutMs} ms)`,
+          stderr: `Comando cancelado por timeout (${timeoutMs} ms)`,
           exitCode: 124,
         };
       }
@@ -144,6 +175,7 @@ export class DockerSandbox implements SandboxPort {
   /** El contenido va por stdin, no como argumento: sin límite de tamaño
    *  y sin problemas de escapeo. */
   async writeFile(path: string, content: string): Promise<void> {
+    this.requireIsolated();
     const dir = path.replace(/\/[^/]*$/, '') || '/';
     const r = await this.pipe(`mkdir -p "${dir}" && cat > "${path}"`, Buffer.from(content, 'utf8'));
     if (r.code !== 0) throw new Error(`write_file falló (exit ${r.code}): ${r.stderr}`);
@@ -163,6 +195,71 @@ export class DockerSandbox implements SandboxPort {
     }
     this.seeded = true;
     return { files: parseSeedOutput(r.stdout) };
+  }
+
+  /**
+   * `npm ci` con la red del arranque, y despues la red afuera (ADR 0020).
+   *
+   * `--ignore-scripts`: los postinstall de terceros son el vector clasico de
+   * supply chain, y correrian justo en el unico momento con red.
+   *
+   * El corte va en `finally`: aunque `npm ci` falle o tarde hasta el timeout,
+   * el agente no hereda la red. Y se verifica contra Docker, no se asume: si
+   * el container sigue conectado, lanza.
+   */
+  async installDependencies(): Promise<DependencyInstall> {
+    const startedAt = Date.now();
+    const offline = this.opts.network === 'none';
+    const done = (status: DependencyInstall['status'], detail?: string): DependencyInstall => ({
+      status,
+      ...(detail ? { detail } : {}),
+      durationMs: Date.now() - startedAt,
+      offline,
+    });
+
+    try {
+      if (this.opts.install === 'off') return done('skipped', 'instalacion apagada');
+      const lock = await this.run('test -f package-lock.json', 10_000);
+      if (lock.exitCode !== 0) return done('skipped', 'sin package-lock.json');
+
+      const r = await this.run(
+        'npm ci --ignore-scripts --no-audit --no-fund 2>&1',
+        this.opts.installTimeoutMs,
+      );
+      if (r.exitCode === 0) return done('installed');
+      return done('failed', tail(`${r.stdout}\n${r.stderr}`, INSTALL_DETAIL_CHARS));
+    } finally {
+      if (this.installNetwork) await this.isolate();
+    }
+  }
+
+  /** Saca la red del install y comprueba que no quede ninguna. */
+  private async isolate(): Promise<void> {
+    const id = this.requireContainer();
+    try {
+      await run('docker', ['network', 'disconnect', '--force', 'bridge', id], { timeout: 30_000 });
+    } catch {
+      // Se decide abajo, mirando el estado real y no el exit code.
+    }
+    const { stdout } = await run(
+      'docker',
+      ['inspect', '-f', '{{len .NetworkSettings.Networks}}', id],
+      { timeout: 30_000 },
+    );
+    if (stdout.trim() !== '0') {
+      throw new Error(
+        'No se pudo dejar el sandbox sin red despues del install; el agente no arranca (ADR 0020).',
+      );
+    }
+    this.installNetwork = false;
+  }
+
+  private requireIsolated(): void {
+    if (this.installNetwork) {
+      throw new Error(
+        'El sandbox todavia tiene la red del install: llama a installDependencies() antes (ADR 0020).',
+      );
+    }
   }
 
   /** Corre un script en el container dandole `input` por stdin. */
@@ -207,8 +304,11 @@ export class DockerSandbox implements SandboxPort {
    * `maxBuffer` de execFile antes de que nadie pudiera descartarlos.
    */
   async exportFiles(options: ExportOptions = {}): Promise<WorkspaceExport> {
-    const result = await this.exec(
+    // El script es nuestro, no del agente: corre aunque el aislamiento haya
+    // fallado, porque rescatar el trabajo no ejecuta nada del modelo.
+    const result = await this.run(
       buildExportScript(options, '/workspace', this.seeded ? SEED_MANIFEST : undefined),
+      this.opts.timeoutMs,
     );
     if (result.exitCode !== 0) {
       throw new Error(`No se pudo exportar el workspace: ${result.stderr}`);
@@ -419,4 +519,10 @@ export function parseExportOutput(stdout: string): WorkspaceExport {
   files.sort((a, b) => a.path.localeCompare(b.path));
   deleted.sort((a, b) => a.localeCompare(b));
   return { files, skipped, totalBytes, truncated: skipped.length > 0, deleted };
+}
+
+/** Los ultimos `max` caracteres: en un `npm ci` fallido el error esta al final. */
+function tail(text: string, max: number): string {
+  const t = text.trim();
+  return t.length > max ? `…${t.slice(-max)}` : t;
 }

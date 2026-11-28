@@ -12,6 +12,7 @@ import type {
 import type {
   ExecResult,
   ExportOptions,
+  DependencyInstall,
   SandboxPort,
   WorkspaceExport,
   SeededWorkspace,
@@ -350,6 +351,21 @@ export class FakeSandbox implements SandboxPort {
     if (this.seedFails) throw this.seedFails;
     this.seeds.push(archive);
     return { files: [...this.seededFiles] };
+  }
+
+  /** Lo que "devuelve" la instalacion. El test lo configura. */
+  install: DependencyInstall = { status: 'skipped', durationMs: 0, offline: true };
+  installFails?: Error;
+  /** Cuantas veces se pidio instalar, y cuantos comandos habia en ese momento. */
+  installs = 0;
+  commandsAtInstall: number | null = null;
+
+  async installDependencies(): Promise<DependencyInstall> {
+    if (this.seeds.length === 0) throw new Error('Se instala sobre un workspace sembrado.');
+    this.installs++;
+    this.commandsAtInstall = this.commands.length;
+    if (this.installFails) throw this.installFails;
+    return { ...this.install };
   }
 
   async exportFiles(_options?: ExportOptions): Promise<WorkspaceExport> {

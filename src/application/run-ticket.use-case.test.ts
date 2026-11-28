@@ -661,3 +661,77 @@ test('si no se puede bajar el repo, la corrida falla sin llamar al LLM', async (
   assert.match(failed?.statusReason ?? '', /run_error: No se pudo bajar el repo en main/);
   assert.equal(sandboxes.created[0]!.stopped, 1, 'el sandbox se destruye igual');
 });
+
+// ─── Dependencias sin red (ADR 0020) ────────────────────────────────────────
+
+test('instala dependencias despues de sembrar y antes de que el agente ejecute nada', async () => {
+  const { tickets, sandboxes, useCase } = build([textResponse('listo')], (s) => {
+    s.install = { status: 'installed', durationMs: 4200, offline: true };
+  });
+  tickets.seed('BACKLOG');
+
+  await useCase.execute('T-1');
+
+  const sandbox = sandboxes.created[0]!;
+  assert.equal(sandbox.installs, 1);
+  assert.equal(sandbox.commandsAtInstall, 0, 'ningun comando del agente antes del install');
+  const tipos = tickets.events.map((e) => e.event.type);
+  assert.deepEqual(tipos.slice(0, 2), ['workspace_seeded', 'dependencies_installed']);
+  const evento = tickets.events.find((e) => e.event.type === 'dependencies_installed')?.event;
+  assert.deepEqual(evento, {
+    type: 'dependencies_installed',
+    status: 'installed',
+    durationMs: 4200,
+    offline: true,
+  });
+});
+
+test('el agente se entera de que ya tiene dependencias y no tiene red', async () => {
+  const seen: string[] = [];
+  const tickets = new FakeTicketRepository();
+  const llm: LlmPort = {
+    modelName: 'spy',
+    async complete(messages) {
+      seen.push(JSON.stringify(messages));
+      return textResponse('listo');
+    },
+  };
+  tickets.seed('BACKLOG');
+
+  await new RunTicketUseCase(
+    tickets,
+    llm,
+    new FakeSandboxFactory((s) => (s.install = { status: 'installed', durationMs: 1, offline: true })),
+    deliveryFor(tickets),
+  ).execute('T-1');
+
+  assert.match(seen[0] ?? '', /ya estan instaladas \(npm ci\)/);
+  assert.match(seen[0] ?? '', /NO tiene red/);
+});
+
+test('un npm ci fallido no corta la corrida: los gates deciden', async () => {
+  const { tickets, llm, useCase } = build([textResponse('listo')], (s) => {
+    s.install = { status: 'failed', detail: 'ERESOLVE', durationMs: 10, offline: true };
+  });
+  tickets.seed('BACKLOG');
+
+  const result = await useCase.execute('T-1');
+
+  assert.equal(llm.calls, 1, 'el agente trabaja igual');
+  assert.equal(result.ok && result.ticket.status, 'PR_OPEN');
+});
+
+test('si el sandbox no puede cortar la red, el agente no arranca', async () => {
+  const { tickets, llm, sandboxes, useCase } = build([textResponse('listo')], (s) => {
+    s.installFails = new Error('No se pudo dejar el sandbox sin red');
+  });
+  tickets.seed('BACKLOG');
+
+  await useCase.execute('T-1');
+
+  assert.equal(llm.calls, 0, 'un agente con la red del install es justo lo que se evita');
+  const failed = await tickets.findById('T-1');
+  assert.equal(failed?.status, 'FAILED');
+  assert.match(failed?.statusReason ?? '', /run_error: No se pudo dejar el sandbox sin red/);
+  assert.equal(sandboxes.created[0]!.stopped, 1);
+});
