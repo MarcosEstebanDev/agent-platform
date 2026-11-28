@@ -2,6 +2,7 @@ import { branchFor, buildPullRequestBody } from '../domain/pull-request-body.js'
 import type { TicketRepositoryPort } from '../domain/ports/ticket-repository.port.js';
 import {
   VcsError,
+  type CommitFile,
   type PullRequestRef,
   type RepoSnapshot,
   type VcsPort,
@@ -45,6 +46,8 @@ export type OpenPullRequestResult =
       reason:
         | 'not_found'
         | 'invalid_status'
+        | 'diverged'
+        | 'unexpected'
         | 'no_artifact'
         | 'forbidden'
         | 'push_failed'
@@ -67,13 +70,36 @@ export class OpenPullRequestUseCase {
     private readonly config: DeliveryConfig,
   ) {}
 
-  /** El repo existe y el token lo ve. Se llama antes de gastar tokens. */
+  /**
+   * El repo existe y el token lo ve. Se llama antes de gastar tokens.
+   *
+   * Conserva el `VcsError` (tachado): quien llama tiene que poder distinguir
+   * un repo inaccesible (definitivo) de un GitHub caido un segundo.
+   */
   async preflight(): Promise<void> {
     try {
       await this.vcs.checkAccess(this.config.repo);
     } catch (err) {
+      if (err instanceof VcsError) throw new VcsError(err.kind, this.redact(err.message));
       throw new Error(this.redact(message(err)));
     }
+  }
+
+  /**
+   * Deja constancia de una falla que `execute` no esperaba (la base se cayo
+   * mientras se armaba el PR, un bug). El ticket queda IN_PROGRESS con el
+   * motivo, igual que un push fallido: el trabajo esta en `run_artifacts` y
+   * `POST /tickets/:id/pull-request` lo reintenta sin reejecutar al agente.
+   * Best-effort: si la base sigue caida, no hay donde escribirlo.
+   */
+  async recordUnexpectedFailure(ticketId: string, err: unknown): Promise<OpenPullRequestResult> {
+    const detail = this.redact(`delivery_error: ${message(err)}`).slice(0, 300);
+    try {
+      await this.tickets.updateDelivery(ticketId, { statusReason: detail });
+    } catch {
+      /* sin base no hay donde anotarlo */
+    }
+    return { ok: false, reason: 'unexpected', detail };
   }
 
   /**
@@ -115,6 +141,15 @@ export class OpenPullRequestUseCase {
     const run = runId
       ? runs.find((r) => r.id === runId)
       : [...runs].sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())[0];
+    // Una corrida sin terminar todavia no rescato nada: decir "sin artefacto"
+    // y pasar a FAILED mataria el trabajo que el agente esta haciendo.
+    if (run && run.finishedAt === null) {
+      return {
+        ok: false,
+        reason: 'invalid_status',
+        detail: `La corrida ${run.id} sigue en curso; el PR lo abre ella al terminar`,
+      };
+    }
     const artifact = run ? await this.tickets.getRunArtifact(run.id) : null;
 
     // ADR 0010 lo anticipaba: el rescate informa, el flujo del PR decide. Y
@@ -130,23 +165,33 @@ export class OpenPullRequestUseCase {
     }
 
     // ─── 1. Push ────────────────────────────────────────────────────────────
-    const files = artifact.files.map((f) => ({ path: f.path, content: f.content }));
-    const changes = { files, deletions };
+    const files = artifact.files.map((f) => ({
+      path: f.path,
+      content: f.content,
+      ...(f.executable ? { executable: true } : {}),
+    }));
+    const changes = {
+      files,
+      deletions,
+      ...(artifact.baseSha ? { parent: artifact.baseSha } : {}),
+    };
     const commitMessage = `TICKET-${ticket.id}: ${ticket.title}\n\nCorrida ${run.id} (${run.model})`;
     let branch = ticket.branch;
 
-    // Con la rama ya guardada hay dos casos, y ninguno vuelve a crearla:
-    // - sin PR todavia: es un reintento del PR, el commit ya esta y se saltea;
-    // - con PR: es un ciclo de correccion (spec 004). Se suma un commit a la
-    //   misma rama y el PR abierto se actualiza solo, CI incluido.
-    const alreadyPushed = branch !== null && ticket.prNumber === null;
+    // Con la rama ya guardada, la pregunta es si ESTA corrida ya esta
+    // commiteada, no si hay PR:
+    // - si: es un reintento del PR y el commit se saltea;
+    // - no: hay trabajo nuevo (ciclo de correccion de la spec 004, o un
+    //   reintento manual despues de que el worker muriera entre el push y el
+    //   PR). Se suma un commit a la misma rama.
+    const alreadyPushed = branch !== null && ticket.deliveredRunId === run.id;
 
     try {
       if (branch === null) {
         branch = await this.pushNewBranch(ticket.id, commitMessage, changes);
         // Se guarda YA, antes del PR. Es lo que permite reintentar el PR sin
         // reejecutar al agente.
-        await this.tickets.updateDelivery(ticket.id, { branch });
+        await this.tickets.updateDelivery(ticket.id, { branch, deliveredRunId: run.id });
       } else if (!alreadyPushed) {
         await this.vcs.commitFiles({
           repo: this.config.repo,
@@ -156,10 +201,14 @@ export class OpenPullRequestUseCase {
           ...changes,
           createOnly: false,
         });
+        await this.tickets.updateDelivery(ticket.id, { deliveredRunId: run.id });
       }
     } catch (err) {
       if (err instanceof VcsError && (err.kind === 'forbidden' || err.kind === 'not_found')) {
         return this.fail(ticket, 'forbidden', this.redact(err.message));
+      }
+      if (err instanceof VcsError && err.kind === 'diverged') {
+        return this.fail(ticket, 'diverged', this.redact(err.message));
       }
       const detail = this.redact(`No se pudo pushear: ${message(err)}`);
       await this.tickets.updateDelivery(ticket.id, { statusReason: detail });
@@ -214,7 +263,7 @@ export class OpenPullRequestUseCase {
   private async pushNewBranch(
     ticketId: string,
     commitMessage: string,
-    changes: { files: Array<{ path: string; content: string }>; deletions: string[] },
+    changes: { files: CommitFile[]; deletions: string[]; parent?: string },
   ): Promise<string> {
     const max = this.config.maxBranchAttempts ?? 5;
     for (let attempt = 1; ; attempt++) {
@@ -239,7 +288,7 @@ export class OpenPullRequestUseCase {
 
   private async fail(
     ticket: Ticket,
-    reason: 'no_artifact' | 'forbidden',
+    reason: 'no_artifact' | 'forbidden' | 'diverged',
     detail: string,
   ): Promise<OpenPullRequestResult> {
     await this.tickets.updateDelivery(ticket.id, { statusReason: detail });

@@ -171,7 +171,11 @@ export class PrismaTicketRepository implements TicketRepositoryPort {
    * Idempotente por runId: reintentar la extraccion pisa el resultado
    * anterior en vez de acumular versiones a medias.
    */
-  async saveRunArtifact(runId: string, artifact: WorkspaceExport): Promise<void> {
+  async saveRunArtifact(
+    runId: string,
+    artifact: WorkspaceExport,
+    meta: { baseSha?: string | null } = {},
+  ): Promise<void> {
     // Prisma exige que una columna `Json` cumpla `InputJsonValue`, que pide
     // index signature; nuestras interfaces del dominio no la tienen aunque
     // serialicen identico. El cast es seguro porque son datos planos: sin
@@ -180,6 +184,7 @@ export class PrismaTicketRepository implements TicketRepositoryPort {
       files: artifact.files as unknown as object,
       skipped: artifact.skipped as unknown as object,
       deleted: artifact.deleted,
+      baseSha: meta.baseSha ?? null,
       fileCount: artifact.files.length,
       totalBytes: artifact.totalBytes,
       truncated: artifact.truncated,
@@ -205,6 +210,7 @@ export class PrismaTicketRepository implements TicketRepositoryPort {
       deleted: (row.deleted as unknown as string[] | null) ?? [],
       totalBytes: row.totalBytes,
       truncated: row.truncated,
+      baseSha: row.baseSha,
     };
   }
 

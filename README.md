@@ -103,7 +103,8 @@ ninguna credencial cruza esa frontera — ver
 | **—** | El agente ve el repo: siembra del sandbox + PR con sólo el diff — [spec 006](docs/specs/006-el-agente-ve-el-repo.md) | ✅ |
 | **—** | Borrados del agente en el PR — [ADR 0019](docs/adr/0019-los-borrados-viajan-aparte.md) | ✅ verificado |
 | **—** | Dependencias con `npm ci` y la red cortada antes del agente — [spec 007](docs/specs/007-dependencias-sin-red.md) | ✅ |
-| **—** | Tests (242 + 2 contra Docker real) + 20 ADRs + 7 specs | ✅ |
+| **—** | Fixes del code review de la cadena: entrega idempotente, sha sembrado, `+x`, export O(cambios) — [ADR 0021](docs/adr/0021-linea-de-base-fuera-del-sandbox.md) | ✅ |
+| **—** | Tests (258 + 5 contra Docker real) + 21 ADRs + 7 specs | ✅ |
 | 2 | Ramas y pull requests — [spec 003](docs/specs/003-pull-requests.md) | ✅ verificado |
 | 3 | Gates de calidad — [spec 004](docs/specs/004-gates-de-calidad.md) | ✅ verificado |
 | 4 | Multiagente: Tech Lead → Developer / Reviewer / QA | ⬜ |

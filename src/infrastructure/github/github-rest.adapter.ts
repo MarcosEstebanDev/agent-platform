@@ -65,7 +65,14 @@ export class GitHubRestAdapter implements VcsPort, QualityGatePort {
     options: { maxBytes?: number } = {},
   ): Promise<RepoSnapshot> {
     const maxBytes = options.maxBytes ?? Number.POSITIVE_INFINITY;
-    const path = `/repos/${repo}/tarball/${ref}`;
+    // Primero el sha exacto y despues el tarball DE ESE sha: si se pidiera el
+    // tarball por nombre, entre las dos requests la rama podria moverse y el
+    // sha guardado no seria el que vio el agente.
+    const { sha } = await this.request<{ sha: string }>(
+      'GET',
+      `/repos/${repo}/commits/${encodeURIComponent(ref)}`,
+    );
+    const path = `/repos/${repo}/tarball/${sha}`;
     let res: Response;
     try {
       res = await this.fetchFn(`${this.baseUrl}${path}`, {
@@ -113,7 +120,7 @@ export class GitHubRestAdapter implements VcsPort, QualityGatePort {
       archive.set(chunk, offset);
       offset += chunk.byteLength;
     }
-    return { ref, archive };
+    return { ref, sha, archive };
   }
 
   async commitFiles(input: {
@@ -123,6 +130,7 @@ export class GitHubRestAdapter implements VcsPort, QualityGatePort {
     message: string;
     files: CommitFile[];
     deletions?: string[];
+    parent?: string;
     createOnly: boolean;
   }): Promise<{ sha: string }> {
     const { repo, branch } = input;
@@ -131,7 +139,19 @@ export class GitHubRestAdapter implements VcsPort, QualityGatePort {
     if (existing && input.createOnly) {
       throw new VcsError('branch_exists', `La rama ${branch} ya existe en ${repo}`);
     }
-    const parent = existing ?? (await this.findRef(repo, input.base));
+    // Lo que alguien pusheo a la rama del ticket despues de sembrar no es del
+    // agente, y el agente no lo vio: escribir encima lo borraria.
+    if (existing && input.parent && existing !== input.parent) {
+      throw new VcsError(
+        'diverged',
+        `La rama ${branch} se movio (${existing.slice(0, 7)}) desde que se sembro el sandbox ` +
+          `(${input.parent.slice(0, 7)}): no se escribe encima de trabajo ajeno`,
+      );
+    }
+    // Con `parent`, el commit se arma sobre lo que vio el agente y no sobre la
+    // punta actual de la base: si main se movio, el PR lo muestra como
+    // cualquier rama atrasada en vez de pisarlo en silencio.
+    const parent = existing ?? input.parent ?? (await this.findRef(repo, input.base));
     if (!parent) {
       throw new VcsError('not_found', `No existe la rama base ${input.base} en ${repo}`);
     }
@@ -147,7 +167,7 @@ export class GitHubRestAdapter implements VcsPort, QualityGatePort {
       tree: [
         ...input.files.map((f) => ({
           path: f.path,
-          mode: '100644',
+          mode: f.executable ? '100755' : '100644',
           type: 'blob',
           content: f.content,
         })),

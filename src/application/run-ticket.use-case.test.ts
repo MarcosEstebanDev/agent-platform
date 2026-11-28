@@ -735,3 +735,44 @@ test('si el sandbox no puede cortar la red, el agente no arranca', async () => {
   assert.match(failed?.statusReason ?? '', /run_error: No se pudo dejar el sandbox sin red/);
   assert.equal(sandboxes.created[0]!.stopped, 1);
 });
+
+// ─── Fixes del code review de la cadena (2026-11-28) ────────────────────────
+
+test('el artefacto guarda el sha con que se sembro el sandbox', async () => {
+  const { tickets, useCase } = build([textResponse('listo')]);
+  tickets.seed('BACKLOG');
+
+  const result = await useCase.execute('T-1');
+
+  assert.ok(result.ok);
+  assert.equal((await tickets.getRunArtifact(result.runId))?.baseSha, 'sha-of-main');
+});
+
+test('si la entrega lanza, el ticket queda reintentable con el motivo, no trabado mudo', async () => {
+  const { tickets, useCase } = build([textResponse('listo')]);
+  tickets.seed('BACKLOG');
+  // La base se corta justo cuando la entrega lee el artefacto.
+  tickets.getRunArtifact = async () => {
+    throw new Error('connection terminated');
+  };
+
+  const result = await useCase.execute('T-1');
+
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.delivery?.ok, false);
+  const ticket = await tickets.findById('T-1');
+  assert.equal(ticket?.status, 'IN_PROGRESS');
+  assert.match(ticket?.statusReason ?? '', /^delivery_error: connection terminated/);
+});
+
+test('un GitHub caido un segundo en el preflight no mata el ticket: reintenta la cola', async () => {
+  const { tickets, vcs, llm, useCase } = build([textResponse('listo')]);
+  vcs.failAccess = new VcsError('unavailable', 'GitHub respondio 502');
+  tickets.seed('ASSIGNED');
+
+  await assert.rejects(useCase.execute('T-1'), /502/);
+
+  assert.equal((await tickets.findById('T-1'))?.status, 'ASSIGNED', 'sigue en la cola');
+  assert.equal(llm.calls, 0);
+});

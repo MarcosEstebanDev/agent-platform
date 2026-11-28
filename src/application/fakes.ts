@@ -90,6 +90,7 @@ export class FakeTicketRepository implements TicketRepositoryPort {
       gateFeedback: null,
       checksStartedAt: null,
       statusReason: null,
+      deliveredRunId: null,
       ...delivery,
       createdAt: new Date(this.now()),
       updatedAt: new Date(this.now()),
@@ -248,10 +249,15 @@ export class FakeTicketRepository implements TicketRepositoryPort {
       .map((r) => r.id);
   }
 
-  async saveRunArtifact(runId: string, artifact: WorkspaceExport): Promise<void> {
+  async saveRunArtifact(
+    runId: string,
+    artifact: WorkspaceExport,
+    meta: { baseSha?: string | null } = {},
+  ): Promise<void> {
     // Igual que el repo real: upsert por runId, no acumulacion.
     this.artifacts.set(runId, {
       ...artifact,
+      baseSha: meta.baseSha ?? null,
       runId,
       createdAt: new Date(this.now()),
     });
@@ -430,7 +436,7 @@ export class FakeVcs implements VcsPort {
   /** rama -> commits, en orden. */
   readonly branches = new Map<
     string,
-    Array<{ message: string; files: CommitFile[]; deletions: string[] }>
+    Array<{ message: string; files: CommitFile[]; deletions: string[]; parent?: string }>
   >();
   readonly pullRequests: Array<PullRequestRef & { branch: string; title: string; body: string }> =
     [];
@@ -442,6 +448,8 @@ export class FakeVcs implements VcsPort {
   failCommit?: VcsError;
   failOpenPr?: VcsError;
   failSnapshot?: VcsError;
+  /** Simula que la rama se movio: commitFiles con `parent` lanza diverged. */
+  diverge = false;
   /** Refs que se bajaron, en orden. */
   readonly snapshots: string[] = [];
 
@@ -458,7 +466,7 @@ export class FakeVcs implements VcsPort {
   async fetchSnapshot(repo: string, ref: string): Promise<RepoSnapshot> {
     this.snapshots.push(ref);
     if (this.failSnapshot) throw this.failSnapshot;
-    return { ref, archive: new TextEncoder().encode(`tar:${repo}@${ref}`) };
+    return { ref, sha: `sha-of-${ref}`, archive: new TextEncoder().encode(`tar:${repo}@${ref}`) };
   }
 
   async commitFiles(input: {
@@ -468,6 +476,7 @@ export class FakeVcs implements VcsPort {
     message: string;
     files: CommitFile[];
     deletions?: string[];
+    parent?: string;
     createOnly: boolean;
   }): Promise<{ sha: string }> {
     if (this.failCommit) throw this.failCommit;
@@ -475,8 +484,16 @@ export class FakeVcs implements VcsPort {
     if (existing && input.createOnly) {
       throw new VcsError('branch_exists', `La rama ${input.branch} ya existe`);
     }
+    if (existing && input.parent && this.diverge) {
+      throw new VcsError('diverged', `La rama ${input.branch} se movio`);
+    }
     const commits = existing ?? [];
-    commits.push({ message: input.message, files: input.files, deletions: input.deletions ?? [] });
+    commits.push({
+      message: input.message,
+      files: input.files,
+      deletions: input.deletions ?? [],
+      ...(input.parent ? { parent: input.parent } : {}),
+    });
     this.branches.set(input.branch, commits);
     return { sha: `sha-${input.branch}-${commits.length}` };
   }

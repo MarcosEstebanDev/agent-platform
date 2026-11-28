@@ -423,6 +423,10 @@ function binaryGitHub(respond: (path: string) => Response) {
   const fetchFn: typeof fetch = async (input) => {
     const url = new URL(String(input));
     paths.push(url.pathname);
+    // El sha se resuelve antes del tarball; el test configura solo el tarball.
+    if (url.pathname.includes('/commits/')) {
+      return new Response(JSON.stringify({ sha: 'abc123' }), { status: 200 });
+    }
     return respond(url.pathname);
   };
   return { paths, adapter: new GitHubRestAdapter({ token: TOKEN, fetch: fetchFn }) };
@@ -434,8 +438,11 @@ test('baja el tarball de la ref pedida, entero y en binario', async () => {
 
   const snap = await adapter.fetchSnapshot('marcos/sandbox', 'feature/TICKET-1');
 
-  assert.deepEqual(paths, [`${R}/tarball/feature/TICKET-1`]);
+  // Primero el sha exacto, despues el tarball DE ESE sha: entre las dos
+  // requests la rama puede moverse, y el sha tiene que ser el que se bajo.
+  assert.deepEqual(paths, [`${R}/commits/feature%2FTICKET-1`, `${R}/tarball/abc123`]);
   assert.equal(snap.ref, 'feature/TICKET-1');
+  assert.equal(snap.sha, 'abc123');
   assert.deepEqual([...snap.archive], [...bytes], 'el byte nulo y el 255 sobreviven');
 });
 

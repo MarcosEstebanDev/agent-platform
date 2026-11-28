@@ -92,6 +92,11 @@ export interface Ticket {
    * falta al token, `gates_exhausted`, un PR que no se pudo abrir.
    */
   statusReason: string | null;
+  /**
+   * La corrida cuyo trabajo ya esta commiteado en `branch`. Es lo que separa
+   * "reintentar el PR" (no commitear de nuevo) de "hay trabajo nuevo".
+   */
+  deliveredRunId: string | null;
 
   createdAt: Date;
   updatedAt: Date;
@@ -107,6 +112,7 @@ export type TicketDelivery = Pick<
   | 'gateFeedback'
   | 'checksStartedAt'
   | 'statusReason'
+  | 'deliveredRunId'
 >;
 
 /**
