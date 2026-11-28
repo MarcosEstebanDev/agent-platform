@@ -102,3 +102,24 @@ test('un resumen largo se recorta: el feedback va al prompt, no es un log', () =
   const feedback = formatGateFeedback(1, [check('test', 'failure', 'x'.repeat(5_000))]);
   assert.ok(feedback.length < 1_500, `largo ${feedback.length}`);
 });
+
+test('un extracto de log de varias lineas va como bloque, no aplastado a una linea', () => {
+  const log = [
+    "# const assert = require('assert/strict');",
+    '# ReferenceError: require is not defined in ES module scope',
+    'not ok 1 - test/divide.test.js',
+  ].join('\n');
+
+  const feedback = formatGateFeedback(6, [check('test', 'failure', log)]);
+
+  assert.match(feedback, /✗ test:\n {6}# const assert/);
+  assert.match(feedback, /\n {6}# ReferenceError: require is not defined/);
+});
+
+test('el bloque de log tambien tiene techo', () => {
+  const log = Array.from({ length: 200 }, (_, i) => `linea ${i} ${'x'.repeat(30)}`).join('\n');
+
+  const feedback = formatGateFeedback(6, [check('test', 'failure', log)]);
+
+  assert.ok(feedback.length < 1_200);
+});

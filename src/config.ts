@@ -1,6 +1,8 @@
 import type { GatesConfig } from './application/evaluate-gates.use-case.js';
 import type { AgentBudget } from './domain/agent-runner.js';
 import type { ExportOptions } from './domain/ports/sandbox.port.js';
+import type { LlmPort } from './domain/ports/llm.port.js';
+import { FallbackLlmAdapter } from './infrastructure/llm/fallback.adapter.js';
 import { OpenAiCompatibleAdapter } from './infrastructure/llm/openai-compatible.adapter.js';
 import { DockerSandboxFactory } from './infrastructure/sandbox/docker-sandbox.factory.js';
 
@@ -18,11 +20,25 @@ export function requireEnv(name: string): string {
   return value;
 }
 
-export function buildLlm(): OpenAiCompatibleAdapter {
-  return new OpenAiCompatibleAdapter({
+export function buildLlm(onFallback?: (reason: string) => void): LlmPort {
+  const primary = new OpenAiCompatibleAdapter({
     baseUrl: requireEnv('LLM_BASE_URL'),
     apiKey: requireEnv('LLM_API_KEY'),
     model: process.env.LLM_MODEL ?? 'openai/gpt-oss-120b',
+  });
+
+  // Respaldo opcional (ADR 0017). Sin LLM_FALLBACK_MODEL, todo igual que antes.
+  const fallbackModel = process.env.LLM_FALLBACK_MODEL;
+  if (!fallbackModel) return primary;
+  const fallback = new OpenAiCompatibleAdapter({
+    baseUrl: process.env.LLM_FALLBACK_BASE_URL ?? 'http://localhost:11434/v1',
+    // Ollama no valida la key, pero el header tiene que ir.
+    apiKey: process.env.LLM_FALLBACK_API_KEY ?? 'ollama',
+    model: fallbackModel,
+  });
+  return new FallbackLlmAdapter(primary, fallback, {
+    cooldownMs: Number(process.env.LLM_FALLBACK_COOLDOWN_MS ?? 60_000),
+    onFallback,
   });
 }
 
