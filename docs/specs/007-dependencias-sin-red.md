@@ -51,7 +51,7 @@ start (bridge) ─▶ seed ─▶ ¿package-lock.json? ─sí─▶ npm ci --ign
    lockfile, `require` anda, y después un `fetch` desde el container falla.
    La sonda se calibró: con red sale 0.
 3. **Verificación real** contra `agent-platform-playground` con una
-   devDependency: un ticket que la usa en un test termina en `DONE`.
+   dependencia: un ticket que la usa termina en `DONE`.
 
 ## Verificación real (2026-11-28)
 
