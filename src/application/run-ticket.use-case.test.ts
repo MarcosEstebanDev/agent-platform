@@ -920,3 +920,25 @@ test('un Developer cortado por presupuesto no pasa por review', async () => {
   assert.equal(llm.calls, 25, 'solo el Developer, hasta el tope de iteraciones');
   assert.ok(!eventTypes(tickets).some((e) => e.type === 'phase' && e.role === 'reviewer'));
 });
+
+test('con REVIEW_LLM_*, el Reviewer usa su propio modelo y el Developer el suyo', async () => {
+  const dev = new FakeLlm([textResponse('listo')]);
+  const reviewer = new FakeLlm([submit('approve')]);
+  const tickets = new FakeTicketRepository();
+  const useCase = new RunTicketUseCase(
+    tickets,
+    dev,
+    new FakeSandboxFactory(),
+    deliveryFor(tickets),
+    {},
+    undefined,
+    {},
+    { enabled: true, maxRounds: 2, llm: reviewer },
+  );
+  tickets.seed('BACKLOG');
+
+  await useCase.execute('T-1');
+
+  assert.equal(dev.calls, 1);
+  assert.equal(reviewer.calls, 1);
+});

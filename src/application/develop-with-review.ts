@@ -18,6 +18,11 @@ export interface ReviewConfig {
   enabled: boolean;
   /** Rondas de revision. Con 2: dev, review, dev, review, y al PR igual. */
   maxRounds: number;
+  /**
+   * Modelo del Reviewer, si es otro que el del Developer (REVIEW_LLM_*). Un
+   * Developer chico revisado por uno grande es donde el eval busca valor.
+   */
+  llm?: LlmPort;
 }
 
 export const DEFAULT_REVIEW: ReviewConfig = { enabled: false, maxRounds: 2 };
@@ -62,10 +67,11 @@ export async function developWithReview(input: DevelopInput): Promise<DevelopOut
   const runRole = async (
     prompt: string,
     context: Parameters<AgentRunner['run']>[2],
+    model: LlmPort = llm,
   ): Promise<AgentResult> => {
     const techo = budget.maxWallClockMs ?? DEFAULT_BUDGET.maxWallClockMs;
     const tokens = budget.maxTokens ?? DEFAULT_BUDGET.maxTokens;
-    const r = await new AgentRunner(llm, sandbox, {
+    const r = await new AgentRunner(model, sandbox, {
       ...budget,
       maxWallClockMs: Math.max(techo - (Date.now() - startedAt), 0),
       maxTokens: Math.max(tokens - totals.input - totals.output, 0),
@@ -95,6 +101,7 @@ export async function developWithReview(input: DevelopInput): Promise<DevelopOut
           deleted: changes.deleted,
         }),
         { role: REVIEWER },
+        review.llm ?? llm,
       );
       // Un Reviewer cortado por presupuesto no frena el PR: CI decide.
       if (reviewed.reason !== 'completed') break;

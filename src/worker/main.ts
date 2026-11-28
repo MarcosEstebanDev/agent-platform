@@ -197,7 +197,7 @@ console.log(`  redis:        ${redisUrl}`);
 console.log(`  modelo:       ${llm.modelName}`);
 {
   const review = readReviewConfig();
-  console.log(`  reviewer:     ${review.enabled ? `activo, hasta ${review.maxRounds} ronda(s) (ADR 0022)` : 'apagado (REVIEW_ENABLED=true lo prende)'}`);
+  console.log(`  reviewer:     ${review.enabled ? `activo, hasta ${review.maxRounds} ronda(s)${review.llm ? `, con ${review.llm.modelName}` : ''} (ADR 0022)` : 'apagado (REVIEW_ENABLED=true lo prende)'}`);
 }
 console.log(`  concurrencia: ${concurrency}`);
 console.log(`  reaper:       cada ${reaperIntervalMs / 1000}s, umbral ${staleAfterMs / 1000}s`);

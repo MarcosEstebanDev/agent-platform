@@ -118,10 +118,12 @@ test('varios tool calls seguidos, uno por linea (segunda traza real de qwen2.5-c
   assert.equal(new Set(calls.map((c) => c.id)).size, 3);
 });
 
-test('objetos seguidos con texto suelto en el medio siguen siendo texto', async () => {
+test('objetos seguidos con texto suelto en el medio: desde el ADR 0023 son tool calls', async () => {
+  // Antes (ADR 0017) esto era texto. El eval 2 mostro que asi responde
+  // qwen2.5-coder:7b, y con la regla vieja el respaldo local no hacia nada.
   const { parseTextToolCalls } = await import('./openai-compatible.adapter.js');
   const one = '{"name": "bash", "arguments": {"command": "ls"}}';
-  assert.deepEqual(parseTextToolCalls(`${one}\nY despues:\n${one}`, TOOLS), []);
+  assert.equal(parseTextToolCalls(`${one}\nY despues:\n${one}`, TOOLS).length, 2);
 });
 
 // ─── Groq 2026-11-28: prosa en vez de tool call, y 429 por minuto ───────────
@@ -221,4 +223,44 @@ test('un 429 que pide minutos (cuota diaria) no se espera', async () => {
   } finally {
     fake.restore();
   }
+});
+
+// ─── Eval 2 (2026-11-28): qwen mezcla prosa y tool call ─────────────────────
+
+test('un tool call en medio de prosa se toma (literal de qwen2.5-coder:7b)', async () => {
+  const { parseTextToolCalls } = await import('./openai-compatible.adapter.js');
+  const content =
+    'Entendido. Voy a agregar la función `divide(a, b)` en `src/math.js`.\n\n' +
+    'Primero, voy a crear la función `divide(a, b)` y los tests.\n\n' +
+    '{"name": "write_file", "arguments": {"path": "/workspace/src/math.js", "content": "export function divide(a, b) {\\n  return a / b;\\n}\\n"}}\n\n' +
+    'Después corro los tests.';
+  const calls = parseTextToolCalls(content, TOOLS);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.name, 'write_file');
+  assert.match(String(calls[0]!.arguments.content), /return a \/ b/);
+});
+
+test('un bloque de codigo JS con llaves en la prosa no es un tool call', async () => {
+  const { parseTextToolCalls } = await import('./openai-compatible.adapter.js');
+  const content = 'Voy a crear src/slugify.js:\n\n```javascript\nfunction slugify(texto) {\n  return texto.toLowerCase();\n}\n```';
+  assert.deepEqual(parseTextToolCalls(content, TOOLS), []);
+});
+
+test('un JSON embebido que nombra una tool inexistente anula todo el mensaje', async () => {
+  const { parseTextToolCalls } = await import('./openai-compatible.adapter.js');
+  assert.deepEqual(parseTextToolCalls('Ahora: {"name": "rm_everything", "arguments": {}} y listo.', TOOLS), []);
+  // Mismo criterio que el camino estricto: uno valido y uno inventado, ninguno.
+  const mixed = 'Leo {"name": "read_file", "arguments": {"path": "/a"}} y borro {"name": "rm", "arguments": {}}';
+  assert.deepEqual(parseTextToolCalls(mixed, TOOLS), []);
+});
+
+test('varios tool calls embebidos salen en orden', async () => {
+  const { parseTextToolCalls } = await import('./openai-compatible.adapter.js');
+  const content =
+    'Primero leo: {"name": "read_file", "arguments": {"path": "/workspace/a.js"}} ' +
+    'y despues corro: {"name": "bash", "arguments": {"command": "npm test"}}';
+  assert.deepEqual(
+    parseTextToolCalls(content, TOOLS).map((c) => c.name),
+    ['read_file', 'bash'],
+  );
 });

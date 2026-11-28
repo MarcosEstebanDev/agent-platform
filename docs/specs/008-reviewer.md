@@ -75,3 +75,20 @@ conjunto es fácil para `gpt-oss-120b`. Para medir su valor hacen falta casos
 donde el Developer falle: tareas más largas, o un Developer más chico (por
 ejemplo `qwen2.5-coder:7b` local) revisado por uno más grande. Ese es el
 próximo eval.
+
+## Eval 2: Developer chico (2026-11-28, primera mitad)
+
+Perfil `qwen-dev`: `qwen2.5-coder:7b` local como Developer, sin Reviewer.
+Detalle en [eval/review/RESULTS-qwen-dev.md](../../eval/review/RESULTS-qwen-dev.md).
+
+| Parser | Pasan los tests ocultos | Tokens | Qué pasó |
+|---|---|---|---|
+| Estricto (ADR 0017) | 0/6 | 7.594 | Nunca actuó: la tool call venía en medio de prosa |
+| Embebido (ADR 0023) | 0/6 | 21.737 | Actúa y crea archivos, pero sin `export`, en CommonJS, o deja el código en un bloque de texto sin escribirlo |
+
+**Lectura:** el ADR 0023 arregló el formato (el respaldo ahora trabaja), pero
+un 7B no alcanza como Developer autónomo: falla en requisitos explícitos de
+la tarea ("exportá..."). Es justo lo que un Reviewer grande debería agarrar:
+la segunda mitad (qwen + Reviewer `gpt-oss`) corre cuando vuelva la cuota de
+Groq. Y refuerza que el primer respaldo sea un proveedor con un modelo
+grande, con Ollama como último nivel.

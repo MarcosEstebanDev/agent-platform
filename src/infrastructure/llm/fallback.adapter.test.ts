@@ -94,3 +94,15 @@ test('el nombre del modelo dice los dos, para la corrida y el log', () => {
   const llm = new FallbackLlmAdapter(new Scripted('gpt-oss-120b', []), new Scripted('qwen2.5-coder:7b', []));
   assert.equal(llm.modelName, 'gpt-oss-120b (respaldo: qwen2.5-coder:7b)');
 });
+
+test('en cadena: si el principal y el segundo no estan, contesta el tercero', async () => {
+  const primary = new Scripted('groq', [new LlmUnavailableError('429', 429)]);
+  const second = new Scripted('cerebras', [new LlmUnavailableError('429', 429)]);
+  const third = new Scripted('ollama', [OK('local')]);
+  const chain = new FallbackLlmAdapter(primary, new FallbackLlmAdapter(second, third));
+
+  const res = await chain.complete({ messages: [], tools: [] });
+
+  assert.equal(res.text, 'local');
+  assert.equal(chain.modelName, 'groq (respaldo: cerebras (respaldo: ollama))');
+});
