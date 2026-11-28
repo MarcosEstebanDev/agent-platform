@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
+import { logout } from './actions';
+import { loginEnabled, viewerIsOwner } from '@/lib/session';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -7,7 +9,9 @@ export const metadata: Metadata = {
   description: 'Orquestacion de workflows distribuidos con workers LLM',
 };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const withLogin = loginEnabled();
+  const owner = withLogin && (await viewerIsOwner());
   return (
     <html lang="es">
       <body>
@@ -19,6 +23,17 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <nav className="topnav">
             <a href="/">Tablero</a>
             <a href="/calendar">Calendario</a>
+            {withLogin ? (
+              owner ? (
+                <form action={logout}>
+                  <button type="submit" className="link-button">
+                    Salir
+                  </button>
+                </form>
+              ) : (
+                <a href="/login">Entrar</a>
+              )
+            ) : null}
           </nav>
         </header>
         <main>{children}</main>

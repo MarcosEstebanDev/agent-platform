@@ -1,3 +1,5 @@
+import { APP_GUARD } from '@nestjs/core';
+import { WriteAccessGuard } from './write-access.guard.js';
 import { Inject, Injectable, Module, type OnApplicationShutdown } from '@nestjs/common';
 import { EnqueueTicketUseCase } from '../application/enqueue-ticket.use-case.js';
 import { EvaluateGatesUseCase } from '../application/evaluate-gates.use-case.js';
@@ -56,6 +58,8 @@ export class QueueShutdown implements OnApplicationShutdown {
 @Module({
   controllers: [TicketsController, GitHubController],
   providers: [
+    // Escribir exige la API key; leer es la demo pública (write-access.ts).
+    { provide: APP_GUARD, useClass: WriteAccessGuard },
     QueueShutdown,
     {
       provide: PRISMA,

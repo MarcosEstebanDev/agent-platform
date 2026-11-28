@@ -1,6 +1,7 @@
 import { NewTicketForm } from '@/components/new-ticket-form';
 import { StatusBadge } from '@/components/badges';
 import { ApiUnreachableError, COLUMNS, listTickets, type Ticket } from '@/lib/api';
+import { viewerIsOwner } from '@/lib/session';
 
 // El tablero refleja estado que cambia solo (los workers mueven tickets sin
 // que nadie navegue). Cachearlo mostraria un tablero viejo con cara de actual.
@@ -9,6 +10,7 @@ export const dynamic = 'force-dynamic';
 export default async function Home() {
   let tickets: Ticket[] = [];
   let error: string | null = null;
+  const owner = await viewerIsOwner();
 
   try {
     tickets = await listTickets();
@@ -29,7 +31,14 @@ export default async function Home() {
         worker lo ejecuta en un container aislado, y todo queda registrado.
       </p>
 
-      <NewTicketForm />
+      {owner ? (
+        <NewTicketForm />
+      ) : (
+        <p className="demo-box">
+          Modo demo: estás viendo tickets reales en solo lectura. Cada uno abre su consola con lo
+          que hizo el agente, el PR y el veredicto de CI.
+        </p>
+      )}
 
       {error ? <p className="error-box">{error}</p> : null}
 

@@ -736,3 +736,34 @@ button.secondary {
     grid-column: 1 / -1;
   }
 }
+
+/* ─── Modo demo y login ──────────────────────────────────────────────────── */
+
+.demo-box {
+  padding: 12px 14px;
+  margin: 0 0 20px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  color: var(--muted);
+}
+
+.link-button {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.link-button:hover {
+  color: var(--text);
+}
+
+.login-box {
+  max-width: 360px;
+  margin: 40px auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}

@@ -21,7 +21,7 @@
     "dashboard:build": "npm --prefix apps/dashboard run build",
     "typecheck": "tsc --noEmit",
     "test:docker": "node --import tsx --test --test-concurrency=1 src/infrastructure/sandbox/*.it.ts",
-    "test": "node --import tsx --test src/domain/*.test.ts src/application/*.test.ts src/infrastructure/sandbox/*.test.ts src/infrastructure/github/*.test.ts src/infrastructure/llm/*.test.ts apps/dashboard/lib/*.test.ts"
+    "test": "node --import tsx --test src/domain/*.test.ts src/application/*.test.ts src/infrastructure/sandbox/*.test.ts src/infrastructure/github/*.test.ts src/infrastructure/llm/*.test.ts src/api/*.test.ts apps/dashboard/lib/*.test.ts"
   },
   "devDependencies": {
     "@types/node": "^26.2.0",

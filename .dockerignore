@@ -1,0 +1,9 @@
+node_modules
+apps
+reference
+docs
+.env
+.env.*
+*.log
+src/generated
+.git
