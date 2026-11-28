@@ -91,6 +91,8 @@ export interface VcsPort {
     base: string;
     message: string;
     files: CommitFile[];
+    /** Rutas a borrar del arbol del padre (ADR 0019). */
+    deletions?: string[];
     createOnly: boolean;
   }): Promise<{ sha: string }>;
 

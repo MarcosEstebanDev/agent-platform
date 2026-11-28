@@ -104,3 +104,21 @@ test('volver a ASSIGNED desde FAILED es un reintento manual', () => {
   });
   assert.match(line!.text, /Reintento manual/);
 });
+
+test('el rescate cuenta los borrados; las trazas viejas sin el campo no cambian', () => {
+  const [withDeleted] = narrateRunEvent(RUN, 1, {
+    seq: 9,
+    type: 'artifact',
+    payload: { files: 2, bytes: 40, truncated: false, deleted: 1 },
+    at: AT,
+  });
+  assert.match(withDeleted!.text, /Rescata 2 archivo\(s\) \(40 B\) y 1 borrado\(s\)/);
+
+  const [old] = narrateRunEvent(RUN, 1, {
+    seq: 9,
+    type: 'artifact',
+    payload: { files: 2, bytes: 40, truncated: false },
+    at: AT,
+  });
+  assert.doesNotMatch(old!.text, /borrado/);
+});

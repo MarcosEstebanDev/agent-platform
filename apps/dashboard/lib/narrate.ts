@@ -195,10 +195,13 @@ export function narrateRunEvent(run: RunInfo, n: number, ev: RunEvent): ConsoleL
       if (p.error) {
         return [{ ...base, icon: '📦', text: `No se pudo rescatar el trabajo: ${clip(String(p.error))}`, tone: 'fail' }];
       }
+      // `deleted` falta en las trazas de antes de ADR 0019.
+      const deleted = Number(p.deleted ?? 0);
+      const gone = deleted > 0 ? ` y ${deleted} borrado(s)` : '';
       return [{
         ...base,
         icon: '📦',
-        text: `Rescata ${String(p.files ?? 0)} archivo(s) (${String(p.bytes ?? 0)} B) antes de destruir el sandbox`,
+        text: `Rescata ${String(p.files ?? 0)} archivo(s) (${String(p.bytes ?? 0)} B)${gone} antes de destruir el sandbox`,
         tone: 'muted',
       }];
     }

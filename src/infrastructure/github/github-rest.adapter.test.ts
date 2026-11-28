@@ -477,3 +477,30 @@ test('una ref inexistente es not_found, y el token no aparece en el error', asyn
     return true;
   });
 });
+
+test('los borrados van al tree con sha null, junto a los archivos escritos', async () => {
+  const { calls, adapter } = fakeGitHub({
+    [`GET ${R}/git/ref/heads/main`]: () => ({ status: 200, body: { object: { sha: 'base-sha' } } }),
+    [`GET ${R}/git/commits/base-sha`]: () => ({ status: 200, body: { tree: { sha: 'base-tree' } } }),
+    [`POST ${R}/git/trees`]: () => ({ status: 201, body: { sha: 'new-tree' } }),
+    [`POST ${R}/git/commits`]: () => ({ status: 201, body: { sha: 'new-commit' } }),
+    [`POST ${R}/git/refs`]: () => ({ status: 201, body: {} }),
+  });
+
+  await adapter.commitFiles({
+    repo: 'marcos/sandbox',
+    branch: 'feature/TICKET-1',
+    base: 'main',
+    message: 'msg',
+    files: [{ path: 'a.mjs', content: 'x' }],
+    deletions: ['legacy.mjs'],
+    createOnly: true,
+  });
+
+  const tree = calls.find((c) => c.path.endsWith('/git/trees'))!.body as Record<string, unknown>;
+  assert.equal(tree.base_tree, 'base-tree');
+  assert.deepEqual(tree.tree, [
+    { path: 'a.mjs', mode: '100644', type: 'blob', content: 'x' },
+    { path: 'legacy.mjs', mode: '100644', type: 'blob', sha: null },
+  ]);
+});

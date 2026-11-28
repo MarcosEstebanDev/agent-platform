@@ -44,7 +44,7 @@ class NoopSandbox implements SandboxPort {
     return { files: [] };
   }
   async exportFiles(): Promise<WorkspaceExport> {
-    return { files: [], skipped: [], totalBytes: 0, truncated: false };
+    return { files: [], skipped: [], totalBytes: 0, truncated: false, deleted: [] };
   }
   async stop(): Promise<void> {}
 }

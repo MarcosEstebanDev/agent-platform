@@ -32,6 +32,7 @@ Una spec puede describir algo que todavía no existe; un ADR nunca.
 | [0016](adr/0016-historia-del-ticket.md) | La historia del ticket es append-only | Aceptada |
 | [0017](adr/0017-respaldo-local-del-llm.md) | Un LLM local de respaldo | Aceptada |
 | [0018](adr/0018-el-sandbox-se-siembra-con-el-repo.md) | El sandbox se siembra con el repo y el export es un diff | Aceptada |
+| [0019](adr/0019-los-borrados-viajan-aparte.md) | Los borrados viajan como lista aparte | Aceptada |
 
 ## Comportamiento (Spec)
 

@@ -25,6 +25,8 @@ export interface PullRequestBodyInput {
   };
   /** Rutas de lo que se commitea. */
   files: string[];
+  /** Rutas que el commit borra (ADR 0019). */
+  deleted?: string[];
   skipped: SkippedFile[];
   events: TraceEvent[];
 }
@@ -37,11 +39,22 @@ export function branchFor(ticketId: string, attempt = 1): string {
 
 export function buildPullRequestBody(input: PullRequestBodyInput): string {
   const { ticket, run, files, skipped, events } = input;
+  const deleted = input.deleted ?? [];
 
   const lines = [`## ${ticket.title}`, '', ticket.task, '', '### Qué hizo el agente', ''];
   lines.push(`- ${files.length} ${files.length === 1 ? 'archivo escrito' : 'archivos escritos'}`);
+  if (deleted.length > 0) {
+    lines.push(`- ${deleted.length} ${deleted.length === 1 ? 'archivo borrado' : 'archivos borrados'}`);
+  }
   for (const command of commandsWithExitCode(events)) {
     lines.push(`- \`${command.command}\` → exit ${command.exitCode ?? '?'}`);
+  }
+
+  if (deleted.length > 0) {
+    // Se listan aparte: un borrado no tiene diff de contenido que lo explique,
+    // y el que revisa tiene que poder verlo sin abrir cada archivo.
+    lines.push('', '### Archivos borrados', '');
+    for (const path of deleted) lines.push(`- \`${path}\``);
   }
 
   if (skipped.length > 0) {

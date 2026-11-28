@@ -122,6 +122,7 @@ export class GitHubRestAdapter implements VcsPort, QualityGatePort {
     base: string;
     message: string;
     files: CommitFile[];
+    deletions?: string[];
     createOnly: boolean;
   }): Promise<{ sha: string }> {
     const { repo, branch } = input;
@@ -143,12 +144,22 @@ export class GitHubRestAdapter implements VcsPort, QualityGatePort {
     // commit tendria solo lo que escribio el agente y borraria el resto.
     const tree = await this.request<{ sha: string }>('POST', `/repos/${repo}/git/trees`, {
       base_tree: parentCommit.tree.sha,
-      tree: input.files.map((f) => ({
-        path: f.path,
-        mode: '100644',
-        type: 'blob',
-        content: f.content,
-      })),
+      tree: [
+        ...input.files.map((f) => ({
+          path: f.path,
+          mode: '100644',
+          type: 'blob',
+          content: f.content,
+        })),
+        // `sha: null` es como la Git Data API borra una entrada del base_tree
+        // (ADR 0019). Sin esto, lo que el agente borro sigue en el PR.
+        ...(input.deletions ?? []).map((path) => ({
+          path,
+          mode: '100644',
+          type: 'blob',
+          sha: null,
+        })),
+      ],
     });
     const commit = await this.request<{ sha: string }>('POST', `/repos/${repo}/git/commits`, {
       message: input.message,

@@ -151,3 +151,18 @@ test('los techos viajan al shell, no se filtran despues', () => {
   assert.match(script, /-gt 1234/);
   assert.match(script, /-gt 5678/);
 });
+
+test('un borrado se parsea aparte, ordenado, y no cuenta bytes ni trunca', () => {
+  const out = parseExportOutput(
+    [
+      linea('z/viejo.js', 0, 'deleted'),
+      linea('con "comillas" y espacio.md', 0, 'deleted'),
+      linea('nuevo.js', 3, 'ok', 'abc'),
+    ].join('\n'),
+  );
+
+  assert.deepEqual(out.deleted, ['con "comillas" y espacio.md', 'z/viejo.js']);
+  assert.deepEqual(out.files.map((f) => f.path), ['nuevo.js']);
+  assert.equal(out.totalBytes, 3);
+  assert.equal(out.truncated, false);
+});
