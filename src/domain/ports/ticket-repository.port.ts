@@ -1,5 +1,6 @@
 import type { Ticket, TicketDelivery, TicketStatus } from '../ticket.js';
 import type { AgentEvent } from '../agent-runner.js';
+import type { TicketHistoryEvent } from '../ticket-history.js';
 import type { WorkspaceExport } from './sandbox.port.js';
 
 /**
@@ -48,6 +49,17 @@ export interface AgentEventRecord {
   at: Date;
 }
 
+/**
+ * Un evento de la historia del ticket. `id` es creciente y global: sirve de
+ * cursor (`after`) igual que `seq` en la traza de una corrida.
+ */
+export interface TicketEventRecord {
+  id: number;
+  type: TicketHistoryEvent['type'];
+  payload: unknown;
+  at: Date;
+}
+
 /** Una corrida sin latido reciente: el reaper la va a cerrar. */
 export interface StaleRun {
   id: string;
@@ -66,6 +78,12 @@ export interface StoredArtifact extends WorkspaceExport {
   createdAt: Date;
 }
 
+/**
+ * Contrato de historia (ADR 0016): `create`, `transition` y `updateDelivery`
+ * registran su evento en `ticket_events` EN LA MISMA TRANSACCION que el
+ * cambio. Un caso de uso no puede olvidarse de contarlo, y si el cambio no se
+ * aplica (compare-and-set perdido) tampoco queda historia falsa.
+ */
 export interface TicketRepositoryPort {
   create(input: { title: string; task: string }): Promise<Ticket>;
   findById(id: string): Promise<Ticket | null>;
@@ -127,6 +145,12 @@ export interface TicketRepositoryPort {
   getRunArtifact(runId: string): Promise<StoredArtifact | null>;
 
   listRuns(ticketId: string): Promise<AgentRunRecord[]>;
+
+  /** Historia del ticket paginada por `id`. `after` es exclusivo. */
+  listTicketEvents(
+    ticketId: string,
+    options?: { after?: number; limit?: number },
+  ): Promise<TicketEventRecord[]>;
 
   /** Traza paginada por `seq`. `after` es exclusivo. */
   listEvents(

@@ -1,0 +1,106 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { narrateHistory, narrateRun, narrateRunEvent, sortLines, type RunInfo } from './narrate.js';
+
+const AT = '2026-11-27T12:00:00.000Z';
+const RUN: RunInfo = {
+  id: 'r1',
+  startedAt: AT,
+  finishedAt: null,
+  outcome: null,
+  iterations: 0,
+  error: null,
+};
+
+test('volver a ASSIGNED desde CHANGES_REQUESTED se cuenta como reintento', () => {
+  const [line] = narrateHistory({
+    id: 1,
+    type: 'status_changed',
+    payload: { from: 'CHANGES_REQUESTED', to: 'ASSIGNED' },
+    at: AT,
+  });
+  assert.match(line!.text, /Reintento/);
+});
+
+test('la apertura del PR trae el link', () => {
+  const lines = narrateHistory({
+    id: 2,
+    type: 'delivery',
+    payload: { changes: { prNumber: 4, prUrl: 'https://github.com/x/pull/4', branch: 'feature/T' } },
+    at: AT,
+  });
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0]!.href, 'https://github.com/x/pull/4');
+  assert.match(lines[0]!.text, /PR #4/);
+});
+
+test('los motivos se traducen a criollo', () => {
+  const [line] = narrateHistory({
+    id: 3,
+    type: 'delivery',
+    payload: { changes: { statusReason: 'gates_exhausted' } },
+    at: AT,
+  });
+  assert.match(line!.text, /3 veces/);
+});
+
+test('un bash del agente se narra con el comando', () => {
+  const [line] = narrateRunEvent(RUN, 1, {
+    seq: 0,
+    type: 'tool_call',
+    payload: { name: 'bash', args: { command: 'node --test' } },
+    at: AT,
+  });
+  assert.equal(line!.text, 'Ejecuta: node --test');
+});
+
+test('un write_file exitoso no agrega ruido; uno fallido si', () => {
+  const ok = narrateRunEvent(RUN, 1, {
+    seq: 1,
+    type: 'tool_result',
+    payload: { name: 'write_file', ok: true, preview: 'Escrito' },
+    at: AT,
+  });
+  const fail = narrateRunEvent(RUN, 1, {
+    seq: 2,
+    type: 'tool_result',
+    payload: { name: 'write_file', ok: false, preview: 'EACCES' },
+    at: AT,
+  });
+  assert.equal(ok.length, 0);
+  assert.equal(fail[0]!.tone, 'fail');
+});
+
+test('una corrida con error se cuenta al cerrar, aunque la traza no tenga done', () => {
+  const lines = narrateRun({ ...RUN, finishedAt: AT, outcome: 'error', error: 'Groq 400' }, 2);
+  assert.equal(lines.length, 2);
+  assert.match(lines[1]!.text, /Corrida 2 falló: Groq 400/);
+});
+
+test('el orden es por hora y, empatando, por llegada', () => {
+  const a = narrateHistory({ id: 1, type: 'created', payload: { title: 'a' }, at: AT });
+  const b = narrateRun(RUN, 1);
+  const earlier = narrateHistory({ id: 0, type: 'created', payload: { title: 'z' }, at: '2026-11-27T11:00:00.000Z' });
+  const sorted = sortLines([...a, ...b, ...earlier]);
+  assert.deepEqual(sorted.map((l) => l.key), ['h-0', 'h-1', 'run-r1-start']);
+});
+
+test('un run_error no se repite como motivo: ya lo cuenta el cierre de la corrida', () => {
+  const lines = narrateHistory({
+    id: 9,
+    type: 'delivery',
+    payload: { changes: { statusReason: 'run_error: Groq 429' } },
+    at: AT,
+  });
+  assert.equal(lines.length, 0);
+});
+
+test('volver a ASSIGNED desde FAILED es un reintento manual', () => {
+  const [line] = narrateHistory({
+    id: 10,
+    type: 'status_changed',
+    payload: { from: 'FAILED', to: 'ASSIGNED' },
+    at: AT,
+  });
+  assert.match(line!.text, /Reintento manual/);
+});
