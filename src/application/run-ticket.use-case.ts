@@ -13,6 +13,7 @@ import type {
 } from '../domain/ports/ticket-repository.port.js';
 import { composeTask, type Ticket } from '../domain/ticket.js';
 import { describeWorkspace } from '../domain/workspace.js';
+import { VcsError } from '../domain/ports/vcs.port.js';
 import type {
   OpenPullRequestResult,
   OpenPullRequestUseCase,
@@ -97,17 +98,27 @@ export class RunTicketUseCase {
       };
     }
 
+    // Antes de gastar un token: si el repo destino no es alcanzable, todo lo
+    // que haga el agente se va a perder igual (spec 003, "clonar falla").
+    // Va ANTES del claim: si GitHub esta caido un segundo, se lanza con el
+    // ticket todavia en ASSIGNED y la cola reintenta el job. Un repo que no
+    // existe o un token sin permiso, en cambio, no se arreglan solos.
+    let preflightError: unknown = null;
+    try {
+      await this.delivery.preflight();
+    } catch (err) {
+      if (err instanceof VcsError && err.kind === 'unavailable') throw err;
+      preflightError = err;
+    }
+
     // Compare-and-set: si dos workers agarran el mismo ticket, sólo uno gana.
     const claimed = await this.tickets.transition(current.id, 'ASSIGNED', 'IN_PROGRESS');
     if (!claimed) {
       return { ok: false, reason: 'already_taken', detail: 'Otro worker tomó el ticket' };
     }
 
-    // Antes de gastar un token: si el repo destino no es alcanzable, todo lo
-    // que haga el agente se va a perder igual (spec 003, "clonar falla").
-    try {
-      await this.delivery.preflight();
-    } catch (err) {
+    if (preflightError !== null) {
+      const err = preflightError;
       const detail = err instanceof Error ? err.message : String(err);
       await this.tickets.updateDelivery(claimed.id, { statusReason: detail });
       await this.tickets.transition(claimed.id, 'IN_PROGRESS', 'FAILED');
@@ -159,6 +170,8 @@ export class RunTicketUseCase {
     // Sin start() no hay nada que extraer, y exportFiles tiraria un error
     // que taparia el motivo real de la falla.
     let started = false;
+    // El commit con que se sembro: el padre del commit del agente.
+    let baseSha: string | null = null;
 
     try {
       await sandbox.start();
@@ -168,6 +181,7 @@ export class RunTicketUseCase {
       // cero archivos que no sabe que existen (spec 006). Si falla, la
       // corrida falla: trabajar sobre nada es justamente el bug.
       const checkout = await this.delivery.checkout(claimed.branch);
+      baseSha = checkout.sha;
       const seeded = await sandbox.seedWorkspace(checkout.archive);
       await persist({ type: 'workspace_seeded', ref: checkout.ref, files: seeded.files.length });
 
@@ -215,7 +229,7 @@ export class RunTicketUseCase {
       // ORDEN CRITICO: extraer, despues apagar. `stop()` es irreversible, y
       // lo que el agente escribio solo existe dentro del container.
       if (started) {
-        artifact = await this.rescue(sandbox, run.id, persist);
+        artifact = await this.rescue(sandbox, run.id, persist, baseSha);
       }
       // El latido se corta DESPUES de la extraccion: sacar un workspace
       // grande lleva su tiempo, y dejar de latir mientras tanto haria que el
@@ -245,7 +259,15 @@ export class RunTicketUseCase {
       };
     }
 
-    const delivery = await this.delivery.execute(claimed.id, run.id);
+    // Despues de finishRun el reaper ya no mira esta corrida: si la entrega
+    // lanza (la base se corto armando el PR), nadie mas se entera. Se anota y
+    // el ticket queda reintentable como un push fallido.
+    let delivery: OpenPullRequestResult;
+    try {
+      delivery = await this.delivery.execute(claimed.id, run.id);
+    } catch (err) {
+      delivery = await this.delivery.recordUnexpectedFailure(claimed.id, err);
+    }
     const latest = (await this.tickets.findById(claimed.id)) ?? claimed;
     return { ok: true, ticket: latest, runId: run.id, summary, artifact, delivery };
   }
@@ -266,10 +288,11 @@ export class RunTicketUseCase {
     sandbox: SandboxPort,
     runId: string,
     persist: (event: AgentEvent) => Promise<void>,
+    baseSha: string | null,
   ): Promise<ArtifactOutcome> {
     try {
       const exported = await sandbox.exportFiles(this.exportOptions);
-      await this.tickets.saveRunArtifact(runId, exported);
+      await this.tickets.saveRunArtifact(runId, exported, { baseSha });
 
       const outcome: ArtifactOutcome = {
         files: exported.files.length,

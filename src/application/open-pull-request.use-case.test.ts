@@ -257,11 +257,132 @@ test('en un ciclo de correccion los borrados tambien van a la rama existente', a
   ] as const) {
     await tickets.transition('T-1', from, to);
   }
+  const second = await newRun(tickets, runId, { deleted: ['old.mjs'] });
 
-  const result = await useCase.execute('T-1', runId);
+  const result = await useCase.execute('T-1', second);
 
   assert.equal(result.ok, true);
   const commits = vcs.branches.get('feature/TICKET-T-1')!;
   assert.equal(commits.length, 2);
   assert.deepEqual(commits[1]!.deletions, ['old.mjs']);
+});
+
+/** Una corrida nueva, terminada y con su artefacto: la del reintento. */
+async function newRun(
+  tickets: FakeTicketRepository,
+  _previous: string,
+  artifact: { files?: Array<{ path: string; content: string; bytes: number }>; deleted?: string[]; baseSha?: string },
+): Promise<string> {
+  const run = await tickets.startRun({ ticketId: 'T-1', model: 'fake-model' });
+  await tickets.finishRun(run.id, { outcome: 'completed', iterations: 1, inputTokens: 1, outputTokens: 1 });
+  const files = artifact.files ?? [];
+  await tickets.saveRunArtifact(
+    run.id,
+    {
+      files,
+      skipped: [],
+      totalBytes: files.reduce((s, f) => s + f.bytes, 0),
+      truncated: false,
+      deleted: artifact.deleted ?? [],
+    },
+    { baseSha: artifact.baseSha ?? null },
+  );
+  return run.id;
+}
+
+// ─── Fixes del code review de la cadena (2026-11-28) ────────────────────────
+
+test('el commit se arma sobre el sha sembrado, no sobre la punta actual de la base', async () => {
+  const { vcs, useCase, tickets } = await build();
+  const run = await newRun(tickets, '', {
+    files: [{ path: 'a.mjs', content: 'x', bytes: 1 }],
+    baseSha: 'sha-sembrado',
+  });
+
+  await useCase.execute('T-1', run);
+
+  assert.equal(vcs.branches.get('feature/TICKET-T-1')![0]!.parent, 'sha-sembrado');
+});
+
+test('si la rama del ticket se movio desde la siembra, FAILED en vez de pisar', async () => {
+  const { vcs, useCase, tickets, runId } = await build();
+  await useCase.execute('T-1', runId);
+  for (const [from, to] of [
+    ['PR_OPEN', 'CHECKS_RUNNING'],
+    ['CHECKS_RUNNING', 'CHANGES_REQUESTED'],
+    ['CHANGES_REQUESTED', 'ASSIGNED'],
+    ['ASSIGNED', 'IN_PROGRESS'],
+  ] as const) {
+    await tickets.transition('T-1', from, to);
+  }
+  vcs.diverge = true;
+  const second = await newRun(tickets, runId, {
+    files: [{ path: 'a.mjs', content: 'y', bytes: 1 }],
+    baseSha: 'sha-viejo-de-la-rama',
+  });
+
+  const result = await useCase.execute('T-1', second);
+
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.equal(result.reason, 'diverged');
+  assert.equal((await tickets.findById('T-1'))?.status, 'FAILED');
+  assert.equal(vcs.branches.get('feature/TICKET-T-1')!.length, 1, 'no se escribio encima');
+});
+
+test('un script del repo conserva el bit de ejecucion en el commit', async () => {
+  const { vcs, useCase, runId } = await build([
+    { path: 'scripts/ci.sh', content: 'echo', bytes: 4, executable: true } as never,
+  ]);
+
+  await useCase.execute('T-1', runId);
+
+  assert.deepEqual(vcs.branches.get('feature/TICKET-T-1')![0]!.files, [
+    { path: 'scripts/ci.sh', content: 'echo', executable: true },
+  ]);
+});
+
+test('rama guardada sin PR y una corrida NUEVA: su trabajo se commitea, no se tira', async () => {
+  // El worker pusheo y murio antes del PR; alguien reencolo el ticket.
+  const { vcs, useCase, tickets } = await build();
+  tickets.seed('IN_PROGRESS', 'T-1', {
+    branch: 'feature/TICKET-T-1',
+    deliveredRunId: 'corrida-vieja',
+  });
+  vcs.branches.set('feature/TICKET-T-1', [{ message: 'viejo', files: [], deletions: [] }]);
+  const nueva = await newRun(tickets, '', { files: [{ path: 'nuevo.mjs', content: 'n', bytes: 1 }] });
+
+  const result = await useCase.execute('T-1', nueva);
+
+  assert.equal(result.ok, true);
+  const commits = vcs.branches.get('feature/TICKET-T-1')!;
+  assert.equal(commits.length, 2, 'el trabajo nuevo tiene su commit');
+  assert.deepEqual(commits[1]!.files.map((f) => f.path), ['nuevo.mjs']);
+  assert.equal((await tickets.findById('T-1'))?.deliveredRunId, nueva);
+});
+
+test('el PR no se puede abrir mientras la corrida sigue en curso', async () => {
+  const { tickets, vcs, useCase } = await build();
+  // La corrida de un reintento, todavia trabajando: sin finishRun ni artefacto.
+  const running = await tickets.startRun({ ticketId: 'T-1', model: 'fake-model' });
+
+  // Lo que hace la API: sin runId elige la ultima, que es la que corre.
+  const result = await useCase.execute('T-1', running.id);
+
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.equal(result.reason, 'invalid_status');
+  assert.equal((await tickets.findById('T-1'))?.status, 'IN_PROGRESS', 'no la mata');
+  assert.equal(vcs.branches.size, 0);
+});
+
+test('preflight conserva el tipo del error, tachado', async () => {
+  const { vcs, useCase } = await build();
+  vcs.failAccess = new VcsError('unavailable', `GitHub respondio 502 con ${SECRET}`);
+
+  await assert.rejects(useCase.preflight(), (err: unknown) => {
+    assert.ok(err instanceof VcsError && err.kind === 'unavailable');
+    assert.doesNotMatch(err.message, new RegExp(SECRET));
+    return true;
+  });
 });

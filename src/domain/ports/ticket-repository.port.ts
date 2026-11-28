@@ -76,6 +76,8 @@ export interface StaleRun {
 export interface StoredArtifact extends WorkspaceExport {
   runId: string;
   createdAt: Date;
+  /** El commit con que se sembro el sandbox. Null en corridas sin siembra. */
+  baseSha: string | null;
 }
 
 /**
@@ -140,7 +142,11 @@ export interface TicketRepositoryPort {
    * Persiste el trabajo extraido del sandbox. Idempotente por runId: un
    * reintento de la extraccion pisa el resultado anterior en vez de duplicar.
    */
-  saveRunArtifact(runId: string, artifact: WorkspaceExport): Promise<void>;
+  saveRunArtifact(
+    runId: string,
+    artifact: WorkspaceExport,
+    meta?: { baseSha?: string | null },
+  ): Promise<void>;
 
   getRunArtifact(runId: string): Promise<StoredArtifact | null>;
 

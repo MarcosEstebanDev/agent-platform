@@ -43,6 +43,8 @@ model Ticket {
   checksStartedAt DateTime? @map("checks_started_at")
   /// Por que el ticket esta donde esta, cuando no es obvio.
   statusReason    String?   @map("status_reason")
+  /// La corrida cuyo trabajo ya esta commiteado en `branch`.
+  deliveredRunId  String?   @map("delivered_run_id")
 
   createdAt DateTime     @default(now()) @map("created_at")
   updatedAt DateTime     @updatedAt @map("updated_at")
@@ -99,6 +101,8 @@ model RunArtifact {
   skipped    Json
   /// [path] — archivos sembrados que el agente borró (ADR 0019).
   deleted    Json     @default("[]")
+  /// Commit con que se sembro el sandbox: padre del commit del agente.
+  baseSha    String?  @map("base_sha")
   fileCount  Int      @map("file_count")
   totalBytes Int      @map("total_bytes")
   truncated  Boolean  @default(false)

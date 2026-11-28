@@ -14,6 +14,8 @@
 export interface CommitFile {
   path: string;
   content: string;
+  /** `100755` en vez de `100644`. */
+  executable?: boolean;
 }
 
 /**
@@ -23,8 +25,14 @@ export interface CommitFile {
  * binarios incluidos, y el que lo abre es el sandbox, no el orquestador.
  */
 export interface RepoSnapshot {
-  /** Rama o sha desde la que se bajo. */
+  /** Rama o sha desde la que se pidio. */
   ref: string;
+  /**
+   * El commit exacto que se bajo. Es el padre del commit del agente: si la
+   * rama se mueve mientras el agente trabaja, el commit se arma igual sobre
+   * lo que el agente vio y no pisa lo nuevo.
+   */
+  sha: string;
   archive: Uint8Array;
 }
 
@@ -41,8 +49,11 @@ export interface PullRequestRef {
  * - `not_found`: el repo o la rama base no existen, o el token no los ve.
  * - `unavailable`: GitHub fallo o no respondio. Reintentable.
  * - `too_large`: el snapshot pasa el techo. Reintentar no lo achica.
+ * - `diverged`: la rama se movio desde que se sembro el sandbox. Escribir
+ *   encima pisaria trabajo ajeno; reintentar sin reejecutar da lo mismo.
  */
 export type VcsErrorKind =
+  | 'diverged'
   | 'branch_exists'
   | 'forbidden'
   | 'not_found'
@@ -93,6 +104,12 @@ export interface VcsPort {
     files: CommitFile[];
     /** Rutas a borrar del arbol del padre (ADR 0019). */
     deletions?: string[];
+    /**
+     * Commit sobre el que se arma este. Default: la punta de `branch` si
+     * existe, o la de `base`. Si `branch` existe y su punta no es `parent`,
+     * lanza `VcsError('diverged')`.
+     */
+    parent?: string;
     createOnly: boolean;
   }): Promise<{ sha: string }>;
 

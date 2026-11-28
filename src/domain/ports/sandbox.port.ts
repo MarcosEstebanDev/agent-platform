@@ -25,6 +25,8 @@ export interface WorkspaceFile {
   path: string;
   content: string;
   bytes: number;
+  /** Tiene el bit de ejecucion. Sin esto un script pierde el +x en el PR. */
+  executable?: boolean;
 }
 
 /**

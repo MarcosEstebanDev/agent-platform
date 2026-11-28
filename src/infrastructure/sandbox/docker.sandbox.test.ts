@@ -11,14 +11,23 @@ import { buildExportScript, parseExportOutput } from './docker.sandbox.js';
  * eso el parseo se puede probar sin container, sin bash y sin filesystem.
  */
 
-/** Arma una linea igual a la que emite el script dentro del container. */
-function linea(path: string, bytes: number, state: string, content?: Buffer | string) {
+/**
+ * Arma una linea igual a la que emite el script dentro del container:
+ * `<ruta> <bytes> ok <modo> <contenido>` o `<ruta> <bytes> <estado>`.
+ */
+function linea(
+  path: string,
+  bytes: number,
+  state: string,
+  content?: Buffer | string,
+  mode: '-' | 'x' = '-',
+) {
   const p64 = Buffer.from(path, 'utf8').toString('base64');
   const body =
     content === undefined
       ? ''
       : ' ' + (Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8')).toString('base64');
-  return `${p64} ${bytes} ${state}${body}`;
+  return state === 'ok' ? `${p64} ${bytes} ok ${mode}${body}` : `${p64} ${bytes} ${state}${body}`;
 }
 
 test('una ruta con espacios y comillas sobrevive al viaje', () => {
@@ -165,4 +174,29 @@ test('un borrado se parsea aparte, ordenado, y no cuenta bytes ni trunca', () =>
   assert.deepEqual(out.files.map((f) => f.path), ['nuevo.js']);
   assert.equal(out.totalBytes, 3);
   assert.equal(out.truncated, false);
+});
+
+test('el bit de ejecucion viaja con el archivo; sin el, no aparece', () => {
+  const out = parseExportOutput(
+    [linea('scripts/ci.sh', 3, 'ok', 'abc', 'x'), linea('a.js', 1, 'ok', 'b')].join('\n'),
+  );
+
+  assert.deepEqual(out.files, [
+    { path: 'a.js', content: 'b', bytes: 1 },
+    { path: 'scripts/ci.sh', content: 'abc', bytes: 3, executable: true },
+  ]);
+});
+
+test('un archivo vacio se exporta vacio, no se pierde', () => {
+  const out = parseExportOutput(linea('vacio.txt', 0, 'ok', ''));
+  assert.deepEqual(out.files, [{ path: 'vacio.txt', content: '', bytes: 0 }]);
+});
+
+test('con siembra, la linea de base entra por stdin y no por un archivo', () => {
+  const script = buildExportScript({}, '/workspace', '1764340000.123456789');
+  assert.doesNotMatch(script, /\/tmp|manifest/);
+  assert.match(script, /read -r -d '' rec/);
+  assert.match(script, /-newerct '@1764340000\.123456789'/);
+  // Un grep por archivo era cuadratico (ADR 0021).
+  assert.doesNotMatch(script, /grep/);
 });
