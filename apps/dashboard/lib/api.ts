@@ -6,6 +6,8 @@
  * de la API, esto cambia sin tocar el orquestador.
  */
 
+import type { CalendarEntry } from './calendar';
+
 export const API_URL = process.env.API_URL ?? 'http://localhost:3000';
 
 export type TicketStatus =
@@ -116,6 +118,12 @@ async function get<T>(path: string): Promise<T> {
 
 export function listTickets(status?: TicketStatus): Promise<Ticket[]> {
   return get<Ticket[]>(`/tickets${status ? `?status=${status}` : ''}`);
+}
+
+/** Lo creado o cerrado en `[from, to)`. Ver lib/calendar.ts. */
+export function listCalendar(from: string, to: string): Promise<CalendarEntry[]> {
+  const q = new URLSearchParams({ from, to });
+  return get<CalendarEntry[]>(`/tickets/calendar?${q}`);
 }
 
 export function getTicket(id: string): Promise<Ticket> {

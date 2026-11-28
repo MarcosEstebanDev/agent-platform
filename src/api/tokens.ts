@@ -12,3 +12,4 @@ export const ENQUEUE_TICKET = Symbol('ENQUEUE_TICKET');
 export const GITHUB_CONFIG = Symbol('GITHUB_CONFIG');
 export const OPEN_PULL_REQUEST = Symbol('OPEN_PULL_REQUEST');
 export const EVALUATE_GATES = Symbol('EVALUATE_GATES');
+export const TICKET_CALENDAR = Symbol('TICKET_CALENDAR');

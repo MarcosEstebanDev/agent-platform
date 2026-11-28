@@ -2,6 +2,7 @@ import { Inject, Injectable, Module, type OnApplicationShutdown } from '@nestjs/
 import { EnqueueTicketUseCase } from '../application/enqueue-ticket.use-case.js';
 import { EvaluateGatesUseCase } from '../application/evaluate-gates.use-case.js';
 import { OpenPullRequestUseCase } from '../application/open-pull-request.use-case.js';
+import { TicketCalendarUseCase } from '../application/ticket-calendar.use-case.js';
 import { readGatesConfig, readGitHubConfig, type GitHubConfig } from '../config.js';
 import { GitHubRestAdapter } from '../infrastructure/github/github-rest.adapter.js';
 import type { QueuePort } from '../domain/ports/queue.port.js';
@@ -22,6 +23,7 @@ import {
   OPEN_PULL_REQUEST,
   PRISMA,
   QUEUE,
+  TICKET_CALENDAR,
   TICKET_REPOSITORY,
 } from './tokens.js';
 
@@ -75,6 +77,11 @@ export class QueueShutdown implements OnApplicationShutdown {
       useFactory: (tickets: TicketRepositoryPort, queue: QueuePort) =>
         new EnqueueTicketUseCase(tickets, queue),
       inject: [TICKET_REPOSITORY, QUEUE],
+    },
+    {
+      provide: TICKET_CALENDAR,
+      useFactory: (tickets: TicketRepositoryPort) => new TicketCalendarUseCase(tickets),
+      inject: [TICKET_REPOSITORY],
     },
     // GitHub es opcional para la API: sin token, sus rutas responden 503 y el
     // resto sigue andando. Por eso estos providers pueden valer null.
