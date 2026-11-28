@@ -1,9 +1,4 @@
-import {
-  AgentRunner,
-  DEFAULT_BUDGET,
-  type AgentBudget,
-  type AgentEvent,
-} from '../domain/agent-runner.js';
+import type { AgentBudget, AgentEvent } from '../domain/agent-runner.js';
 import type { LlmPort } from '../domain/ports/llm.port.js';
 import type { SandboxFactoryPort } from '../domain/ports/sandbox-factory.port.js';
 import type { ExportOptions, SandboxPort } from '../domain/ports/sandbox.port.js';
@@ -13,11 +8,18 @@ import type {
 } from '../domain/ports/ticket-repository.port.js';
 import { composeTask, type Ticket } from '../domain/ticket.js';
 import { describeWorkspace } from '../domain/workspace.js';
+import {
+  DEFAULT_REVIEW,
+  developWithReview,
+  type ReviewConfig,
+} from './develop-with-review.js';
 import { VcsError } from '../domain/ports/vcs.port.js';
 import type {
   OpenPullRequestResult,
   OpenPullRequestUseCase,
 } from './open-pull-request.use-case.js';
+
+export { DEFAULT_REVIEW, type ReviewConfig } from './develop-with-review.js';
 
 /** Qué sobrevivió al sandbox. Se informa aunque la extracción haya fallado. */
 export interface ArtifactOutcome {
@@ -68,6 +70,7 @@ export class RunTicketUseCase {
     private readonly heartbeatMs = 30_000,
     /** Techos de la extraccion. Ver SandboxPort.exportFiles. */
     private readonly exportOptions: ExportOptions = {},
+    private readonly review: ReviewConfig = DEFAULT_REVIEW,
   ) {}
 
   async execute(
@@ -197,22 +200,24 @@ export class RunTicketUseCase {
         dependencies: { status: deps.status, offline: deps.offline },
       });
 
-      const techo = this.budget.maxWallClockMs ?? DEFAULT_BUDGET.maxWallClockMs;
-      const restante = Math.max(techo - (Date.now() - runStartedAt), 0);
+      const { result, totals } = await developWithReview({
+        llm: this.llm,
+        sandbox,
+        budget: this.budget,
+        startedAt: runStartedAt,
+        review: this.review,
+        task: composeTask(claimed.task, claimed.gateFeedback, workspace),
+        ticketTask: claimed.task,
+        seededFiles: seeded.files,
+        exportOptions: this.exportOptions,
+        persist,
+      });
 
-      const result = await new AgentRunner(this.llm, sandbox, {
-        ...this.budget,
-        maxWallClockMs: restante,
-      }).run(
-        composeTask(claimed.task, claimed.gateFeedback, workspace),
-        (event) => void persist(event),
-        { seededFiles: seeded.files },
-      );
       summary = {
         outcome: result.reason,
-        iterations: result.iterations,
-        inputTokens: result.usage.input,
-        outputTokens: result.usage.output,
+        iterations: totals.iterations,
+        inputTokens: totals.input,
+        outputTokens: totals.output,
         // Cortar por presupuesto no es un fallo del agente, pero sin dejar
         // constancia del motivo el FAILED queda inexplicable en el dashboard.
         error: result.budget ? `presupuesto agotado: ${result.budget}` : undefined,

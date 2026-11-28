@@ -91,3 +91,41 @@ test('30.000 archivos: siembra y export en segundos, no en minutos', { timeout: 
     console.log(`  siembra ${seedMs} ms · export ${exportMs} ms`);
   });
 });
+
+test('show_diff del Reviewer: la imagen tiene diff y la copia original queda intacta', { timeout: 300_000 }, async () => {
+  const { AgentRunner } = await import('../../domain/agent-runner.js');
+  const { REVIEWER } = await import('../../domain/roles.js');
+  await withSandbox(async (sandbox) => {
+    await sandbox.seedWorkspace(linuxTarball(`mkdir src && printf 'export const a = 1;\n' > src/a.js`));
+    await sandbox.exec(`printf 'export const a = 2;\n' > src/a.js && printf 'nuevo\n' > src/b.js`);
+
+    const previews: string[] = [];
+    let n = 0;
+    const llm = {
+      modelName: 'guion',
+      async complete() {
+        n++;
+        const call = (name: string, args: Record<string, unknown>) => ({
+          text: null,
+          toolCalls: [{ id: `c${n}`, name, arguments: args }],
+          stopReason: 'tool_calls' as const,
+          usage: { input: 1, output: 1 },
+        });
+        if (n === 1) return call('show_diff', { path: 'src/a.js' });
+        if (n === 2) return call('show_diff', { path: 'src/b.js' });
+        return call('submit_review', { verdict: 'approve', summary: 'ok' });
+      },
+    };
+    await new AgentRunner(llm, sandbox).run(
+      'revisa',
+      (e) => {
+        if (e.type === 'tool_result') previews.push(e.preview);
+      },
+      { role: REVIEWER },
+    );
+
+    assert.match(previews[0]!, /-export const a = 1;/);
+    assert.match(previews[0]!, /\+export const a = 2;/);
+    assert.match(previews[1]!, /\+nuevo/, 'un archivo nuevo aparece entero con +');
+  });
+});

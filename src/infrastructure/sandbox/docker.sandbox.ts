@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
+import { SEED_ORIGINAL } from '../../domain/roles.js';
 import type {
   DependencyInstall,
   ExecResult,
@@ -500,11 +501,19 @@ function pruneArgs(exclude: string[]): string {
 export function buildSeedScript(
   root = '/workspace',
   exclude: string[] = DEFAULT_EXCLUDE,
+  /**
+   * Copia intacta de lo sembrado, para el `show_diff` del Reviewer (ADR
+   * 0022). Vive fuera de /workspace: no viaja en el export ni aparece en el
+   * arbol. No es una frontera: el Developer con bash la podria tocar, y lo
+   * peor que pasa es un diff engañoso, nunca un PR distinto.
+   */
+  original = SEED_ORIGINAL,
 ): string {
   return `
     set -e
     mkdir -p ${root}
     tar -xzf - --strip-components=1 -C ${root}
+    rm -rf '${original}' && mkdir -p '${original}' && cp -a ${root}/. '${original}/'
     cd ${root}
     find . ${pruneArgs(exclude)} -type f -print0 | xargs -0 -r sha1sum -z |
       while IFS= read -r -d '' line; do

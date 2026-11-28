@@ -776,3 +776,147 @@ test('un GitHub caido un segundo en el preflight no mata el ticket: reintenta la
   assert.equal((await tickets.findById('T-1'))?.status, 'ASSIGNED', 'sigue en la cola');
   assert.equal(llm.calls, 0);
 });
+
+// ─── Fase 4a: el Reviewer antes del PR (ADR 0022) ──────────────────────────
+
+function submit(verdict: 'approve' | 'request_changes', comments: string[] = []): LlmResponse {
+  return {
+    text: null,
+    toolCalls: [
+      {
+        id: 'review',
+        name: 'submit_review',
+        arguments: { verdict, summary: `veredicto: ${verdict}`, comments: comments.map((comment) => ({ comment })) },
+      },
+    ],
+    stopReason: 'tool_calls',
+    usage: { input: 30, output: 10 },
+  };
+}
+
+function buildWithReview(scripted: Array<LlmResponse | Error>, maxRounds = 2) {
+  const tickets = new FakeTicketRepository();
+  const llm = new FakeLlm(scripted);
+  const sandboxes = new FakeSandboxFactory();
+  const vcs = new FakeVcs();
+  const useCase = new RunTicketUseCase(
+    tickets,
+    llm,
+    sandboxes,
+    deliveryFor(tickets, vcs),
+    {},
+    undefined,
+    {},
+    { enabled: true, maxRounds },
+  );
+  return { tickets, llm, vcs, useCase };
+}
+
+const eventTypes = (tickets: FakeTicketRepository) =>
+  tickets.events.map((e) => e.event).filter((e) => e.type === 'phase' || e.type === 'review');
+
+test('reviewer aprueba: dev, review, PR; el veredicto queda en la traza y en el PR', async () => {
+  const { tickets, llm, vcs, useCase } = buildWithReview([textResponse('listo'), submit('approve')]);
+  tickets.seed('BACKLOG');
+
+  const result = await useCase.execute('T-1');
+
+  assert.ok(result.ok);
+  assert.equal(result.ticket.status, 'PR_OPEN');
+  assert.equal(llm.calls, 2);
+  assert.deepEqual(
+    eventTypes(tickets).map((e) => (e.type === 'phase' ? `${e.role}#${e.round}` : `review:${e.type === 'review' && e.verdict}`)),
+    ['developer#1', 'reviewer#1', 'review:approve'],
+  );
+  assert.match(vcs.pullRequests[0]!.body, /### Revisión/);
+  assert.match(vcs.pullRequests[0]!.body, /Ronda 1: aprobado/);
+});
+
+test('reviewer pide cambios: el Developer corre otra vez con los comentarios', async () => {
+  const seen: string[] = [];
+  const scripted = [
+    textResponse('listo v1'),
+    submit('request_changes', ['divide(1, 0) tiene que lanzar']),
+    textResponse('listo v2'),
+    submit('approve'),
+  ];
+  const tickets = new FakeTicketRepository();
+  let n = 0;
+  const llm: LlmPort = {
+    modelName: 'spy',
+    async complete({ messages }) {
+      seen.push(JSON.stringify(messages));
+      return scripted[n++]!;
+    },
+  };
+  const useCase = new RunTicketUseCase(
+    tickets,
+    llm,
+    new FakeSandboxFactory(),
+    deliveryFor(tickets),
+    {},
+    undefined,
+    {},
+    { enabled: true, maxRounds: 2 },
+  );
+  tickets.seed('BACKLOG');
+
+  const result = await useCase.execute('T-1');
+
+  assert.ok(result.ok);
+  assert.equal(n, 4);
+  // La tercera llamada es el Developer de la ronda 2: trae el comentario.
+  assert.match(seen[2]!, /divide\(1, 0\) tiene que lanzar/);
+  assert.match(seen[2]!, /pidió cambios antes de abrir el PR/);
+  // Los tokens de todos los roles suman en la corrida.
+  assert.equal(result.summary.inputTokens, 10 + 30 + 10 + 30);
+});
+
+test('con el tope de rondas el PR se abre igual, con los comentarios pendientes', async () => {
+  const { tickets, vcs, useCase } = buildWithReview(
+    [textResponse('v1'), submit('request_changes', ['falta el caso del cero'])],
+    1,
+  );
+  tickets.seed('BACKLOG');
+
+  const result = await useCase.execute('T-1');
+
+  assert.ok(result.ok);
+  assert.equal(result.ticket.status, 'PR_OPEN', 'CI decide, no el Reviewer');
+  assert.match(vcs.pullRequests[0]!.body, /Ronda 1: pidió cambios/);
+  assert.match(vcs.pullRequests[0]!.body, /falta el caso del cero/);
+});
+
+test('un Reviewer que no entrega revision no frena el PR y queda registrado', async () => {
+  const { tickets, useCase } = buildWithReview([textResponse('listo'), textResponse('me parece bien')]);
+  tickets.seed('BACKLOG');
+
+  const result = await useCase.execute('T-1');
+
+  assert.ok(result.ok);
+  assert.equal(result.ticket.status, 'PR_OPEN');
+  const review = tickets.events.map((e) => e.event).find((e) => e.type === 'review');
+  assert.ok(review && review.type === 'review' && review.missing === true);
+});
+
+test('con el Reviewer apagado no hay fases: la corrida es la de siempre', async () => {
+  const { tickets, llm, useCase } = build([textResponse('listo')]);
+  tickets.seed('BACKLOG');
+
+  await useCase.execute('T-1');
+
+  assert.equal(llm.calls, 1);
+  assert.deepEqual(eventTypes(tickets), []);
+});
+
+test('un Developer cortado por presupuesto no pasa por review', async () => {
+  const { tickets, llm, useCase } = buildWithReview(
+    Array.from({ length: 30 }, () => toolResponse('echo vuelta')),
+  );
+  tickets.seed('BACKLOG');
+
+  await useCase.execute('T-1');
+
+  assert.equal(llm.calls, 25, 'solo el Developer, hasta el tope de iteraciones');
+  assert.ok(!eventTypes(tickets).some((e) => e.type === 'phase' && e.role === 'reviewer'));
+});
