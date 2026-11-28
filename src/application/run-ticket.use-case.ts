@@ -170,10 +170,17 @@ export class RunTicketUseCase {
       const checkout = await this.delivery.checkout(claimed.branch);
       const seeded = await sandbox.seedWorkspace(checkout.archive);
       await persist({ type: 'workspace_seeded', ref: checkout.ref, files: seeded.files.length });
+
+      // Con red y antes del agente; despues, sin red (ADR 0020). Si el
+      // sandbox no puede cortar la red, esto lanza y el agente no arranca.
+      const deps = await sandbox.installDependencies();
+      await persist({ type: 'dependencies_installed', ...deps });
+
       const workspace = describeWorkspace({
         repo: checkout.repo,
         ref: checkout.ref,
         files: seeded.files,
+        dependencies: { status: deps.status, offline: deps.offline },
       });
 
       const techo = this.budget.maxWallClockMs ?? DEFAULT_BUDGET.maxWallClockMs;

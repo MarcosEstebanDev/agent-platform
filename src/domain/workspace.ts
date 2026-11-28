@@ -14,15 +14,40 @@ export interface WorkspaceContext {
   repo: string;
   ref: string;
   files: string[];
+  /** Como quedaron las dependencias (ADR 0020). Sin esto no se dice nada. */
+  dependencies?: { status: 'installed' | 'skipped' | 'failed'; offline: boolean };
+}
+
+/**
+ * Lo que el agente tiene que saber de su entorno para no gastar iteraciones:
+ * si ya hay node_modules y si hay red. Un `npm install` sin red tarda hasta el
+ * timeout y no sirve para nada.
+ */
+function describeDependencies(deps: WorkspaceContext['dependencies']): string | null {
+  if (!deps) return null;
+  const net = deps.offline
+    ? ' El sandbox NO tiene red: no corras npm install ni nada que descargue; usa lo que ya esta.'
+    : '';
+  switch (deps.status) {
+    case 'installed':
+      return `Las dependencias del repo ya estan instaladas (npm ci).${net}`;
+    case 'failed':
+      return `La instalacion de dependencias fallo; puede faltar node_modules.${net}`;
+    case 'skipped':
+      return net ? net.trim() : null;
+  }
 }
 
 export function describeWorkspace(
   ctx: WorkspaceContext,
   maxEntries = DEFAULT_MAX_TREE_ENTRIES,
 ): string {
+  const deps = describeDependencies(ctx.dependencies);
   const header =
     `El workspace (${WORKSPACE_ROOT}) ya tiene el repo ${ctx.repo} en ${ctx.ref}. ` +
-    'Trabaja sobre esos archivos: leelos antes de modificarlos y cambia solo lo que la tarea pide.';
+    'Trabaja sobre esos archivos: leelos antes de modificarlos y cambia solo lo que la tarea pide.' +
+    (deps ? `
+${deps}` : '');
 
   if (ctx.files.length === 0) {
     return `${header}\nEl repo no tiene archivos todavia.`;

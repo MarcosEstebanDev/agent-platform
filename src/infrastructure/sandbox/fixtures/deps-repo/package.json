@@ -1,0 +1,6 @@
+{
+  "name": "deps-repo",
+  "version": "1.0.0",
+  "private": true,
+  "devDependencies": { "is-odd": "3.0.1" }
+}

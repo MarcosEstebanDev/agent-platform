@@ -122,3 +122,17 @@ test('el rescate cuenta los borrados; las trazas viejas sin el campo no cambian'
   });
   assert.doesNotMatch(old!.text, /borrado/);
 });
+
+test('la instalacion de dependencias se narra; saltearla no hace ruido', () => {
+  const ev = (payload: Record<string, unknown>) =>
+    narrateRunEvent(RUN, 1, { seq: 1, type: 'dependencies_installed', payload, at: AT });
+
+  const [ok] = ev({ status: 'installed', durationMs: 4200, offline: true });
+  assert.equal(ok!.text, 'Instala dependencias con npm ci (4.2 s); el agente trabaja sin red');
+
+  const [bad] = ev({ status: 'failed', durationMs: 900, offline: true, detail: 'ERESOLVE' });
+  assert.equal(bad!.tone, 'warn');
+  assert.match(bad!.text, /ERESOLVE/);
+
+  assert.deepEqual(ev({ status: 'skipped', durationMs: 1, offline: true }), []);
+});

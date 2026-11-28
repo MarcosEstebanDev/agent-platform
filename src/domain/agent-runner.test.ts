@@ -10,6 +10,7 @@ import {
 import type {
   ExecResult,
   SandboxPort,
+  DependencyInstall,
   SeededWorkspace,
   WorkspaceExport,
 } from './ports/sandbox.port.js';
@@ -42,6 +43,9 @@ class NoopSandbox implements SandboxPort {
   }
   async seedWorkspace(): Promise<SeededWorkspace> {
     return { files: [] };
+  }
+  async installDependencies(): Promise<DependencyInstall> {
+    return { status: 'skipped', durationMs: 0, offline: true };
   }
   async exportFiles(): Promise<WorkspaceExport> {
     return { files: [], skipped: [], totalBytes: 0, truncated: false, deleted: [] };

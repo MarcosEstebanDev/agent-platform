@@ -73,6 +73,23 @@ export interface SeededWorkspace {
   files: string[];
 }
 
+/**
+ * Como quedaron las dependencias antes de que arranque el agente (ADR 0020).
+ *
+ * - `installed`: habia lockfile y `npm ci` salio bien.
+ * - `skipped`: no habia lockfile, o la instalacion esta apagada.
+ * - `failed`: `npm ci` fallo. La corrida sigue: puede que la tarea no las
+ *   necesite, y si las necesita, lo dicen los gates.
+ */
+export interface DependencyInstall {
+  status: 'installed' | 'skipped' | 'failed';
+  /** Cola de la salida si fallo, o por que se salteo. Sin secretos: no hay. */
+  detail?: string;
+  durationMs: number;
+  /** `true` si el agente va a trabajar sin red. Es lo que se le cuenta. */
+  offline: boolean;
+}
+
 export interface SandboxPort {
   /** Levanta el entorno. Idempotente. */
   start(): Promise<void>;
@@ -91,6 +108,16 @@ export interface SandboxPort {
    * modificado (ADR 0018). Sin siembra, exporta todo como antes.
    */
   seedWorkspace(archive: Uint8Array): Promise<SeededWorkspace>;
+
+  /**
+   * Instala las dependencias del repo sembrado y deja el sandbox sin red
+   * (ADR 0020). Va despues de `seedWorkspace` y antes de que el agente
+   * ejecute cualquier cosa.
+   *
+   * Contrato de seguridad: si el sandbox tuvo red para instalar y no se la
+   * puede sacar, LANZA. Un agente nunca arranca con la red del install.
+   */
+  installDependencies(): Promise<DependencyInstall>;
 
   /**
    * Saca el trabajo del sandbox antes de destruirlo.

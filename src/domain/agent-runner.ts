@@ -33,6 +33,14 @@ export type AgentEvent =
    * rescate cierra.
    */
   | { type: 'workspace_seeded'; ref: string; files: number }
+  /** Dependencias del repo, instaladas con red antes del agente (ADR 0020). */
+  | {
+      type: 'dependencies_installed';
+      status: 'installed' | 'skipped' | 'failed';
+      durationMs: number;
+      offline: boolean;
+      detail?: string;
+    }
   | {
       type: 'done';
       reason: AgentStopReason;
