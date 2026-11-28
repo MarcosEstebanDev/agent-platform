@@ -12,6 +12,7 @@ import type {
   TicketRepositoryPort,
 } from '../domain/ports/ticket-repository.port.js';
 import { composeTask, type Ticket } from '../domain/ticket.js';
+import { describeWorkspace } from '../domain/workspace.js';
 import type {
   OpenPullRequestResult,
   OpenPullRequestUseCase,
@@ -161,13 +162,29 @@ export class RunTicketUseCase {
       await sandbox.start();
       started = true;
 
+      // Sin esto el agente trabaja sobre un directorio vacio y reescribe de
+      // cero archivos que no sabe que existen (spec 006). Si falla, la
+      // corrida falla: trabajar sobre nada es justamente el bug.
+      const checkout = await this.delivery.checkout(claimed.branch);
+      const seeded = await sandbox.seedWorkspace(checkout.archive);
+      await persist({ type: 'workspace_seeded', ref: checkout.ref, files: seeded.files.length });
+      const workspace = describeWorkspace({
+        repo: checkout.repo,
+        ref: checkout.ref,
+        files: seeded.files,
+      });
+
       const techo = this.budget.maxWallClockMs ?? DEFAULT_BUDGET.maxWallClockMs;
       const restante = Math.max(techo - (Date.now() - runStartedAt), 0);
 
       const result = await new AgentRunner(this.llm, sandbox, {
         ...this.budget,
         maxWallClockMs: restante,
-      }).run(composeTask(claimed.task, claimed.gateFeedback), (event) => void persist(event));
+      }).run(
+        composeTask(claimed.task, claimed.gateFeedback, workspace),
+        (event) => void persist(event),
+        { seededFiles: seeded.files },
+      );
       summary = {
         outcome: result.reason,
         iterations: result.iterations,

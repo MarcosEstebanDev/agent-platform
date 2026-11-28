@@ -56,6 +56,16 @@ export interface WorkspaceExport {
   truncated: boolean;
 }
 
+/** Lo que quedo en el workspace despues de sembrarlo con el repo. */
+export interface SeededWorkspace {
+  /**
+   * Rutas relativas, ordenadas, podadas con los mismos excludes que el
+   * export. Es lo que el agente ve como arbol y lo que la barandilla de
+   * `write_file` considera "ya existia".
+   */
+  files: string[];
+}
+
 export interface SandboxPort {
   /** Levanta el entorno. Idempotente. */
   start(): Promise<void>;
@@ -67,6 +77,13 @@ export interface SandboxPort {
   writeFile(path: string, content: string): Promise<void>;
 
   readFile(path: string): Promise<string>;
+
+  /**
+   * Siembra el workspace con un snapshot del repo (tar.gz) y registra la
+   * linea de base: desde ahi, `exportFiles` devuelve solo lo nuevo o
+   * modificado (ADR 0018). Sin siembra, exporta todo como antes.
+   */
+  seedWorkspace(archive: Uint8Array): Promise<SeededWorkspace>;
 
   /**
    * Saca el trabajo del sandbox antes de destruirlo.

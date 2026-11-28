@@ -26,7 +26,7 @@ Los problemas concretos que resuelve, y dónde está la respuesta:
 | Que no haya credenciales dentro del sandbox | Git no entra. Clonar, commitear y pushear pasan del lado del orquestador, así que no hay token adentro que proteger | [ADR 0010](docs/adr/0010-git-fuera-del-sandbox.md) |
 | El agente se autoaprueba ("all tests pass") | La lista blanca no tiene `IN_PROGRESS → DONE`. El agente termina en un PR, y DONE lo dan los checks de CI que el agente no puede escribir: regla pura en el dominio, webhook firmado + poller de respaldo, tope de 3 rechazos | [ADR 0013](docs/adr/0013-el-veredicto-de-los-gates-vive-en-el-dominio.md) |
 | Que el PR falle y haya que volver a pagar al agente | La rama se guarda apenas se pushea, antes del PR. Reintentar el PR usa el trabajo ya rescatado: cero tokens | [ADR 0012](docs/adr/0012-pull-requests-por-la-api-rest.md) |
-| Probar todo esto sin levantar nada | Puertos + dobles: **189 tests en ~1 s**, sin base, sin Docker, sin Redis, sin LLM y sin GitHub | [Tests](#tests) |
+| Probar todo esto sin levantar nada | Puertos + dobles: **219 tests en ~10 s**, sin base, sin Docker, sin Redis, sin LLM y sin GitHub | [Tests](#tests) |
 
 > Proyecto de portfolio. El objetivo es mostrar el **criterio detrás de cada
 > decisión** —documentado como ADRs, incluidas las veces que el diseño chocó
@@ -100,7 +100,8 @@ ninguna credencial cruza esa frontera — ver
 | **—** | Rescate del workspace + limpieza de containers huérfanos | ✅ verificado |
 | **—** | Consola narrada: historia del ticket + traza en un solo flujo — [ADR 0016](docs/adr/0016-historia-del-ticket.md) | ✅ |
 | **—** | Feedback de CI con el error real del log + LLM local de respaldo — [ADR 0017](docs/adr/0017-respaldo-local-del-llm.md) | ✅ |
-| **—** | Tests (189) + 17 ADRs + 5 specs | ✅ |
+| **—** | El agente ve el repo: siembra del sandbox + PR con sólo el diff — [spec 006](docs/specs/006-el-agente-ve-el-repo.md) | ✅ |
+| **—** | Tests (219) + 18 ADRs + 6 specs | ✅ |
 | 2 | Ramas y pull requests — [spec 003](docs/specs/003-pull-requests.md) | ✅ verificado |
 | 3 | Gates de calidad — [spec 004](docs/specs/004-gates-de-calidad.md) | ✅ verificado |
 | 4 | Multiagente: Tech Lead → Developer / Reviewer / QA | ⬜ |
@@ -118,7 +119,7 @@ Requiere **Docker Desktop corriendo** y Node 22+.
 
 ```bash
 npm install
-npm test             # 189 tests — sin base, sin Docker, sin Redis, sin LLM, sin GitHub
+npm test             # 219 tests — sin base, sin Docker, sin Redis, sin LLM, sin GitHub
 npm run smoke        # verifica el sandbox — no necesita ninguna key
 
 cp .env.example .env # completar LLM_API_KEY
@@ -237,7 +238,8 @@ La corrida real encontró tres cosas que los dobles no podían ver:
   al modelo como un error más ([ADR 0015](docs/adr/0015-tool-calls-rechazados-no-son-fatales.md)).
 - **El agente pisa archivos del repo.** Trabaja en un sandbox vacío y no ve
   el repo, así que en el camino verde reescribió el `package.json` de cero.
-  Queda para una spec propia (darle al agente el árbol del repo).
+  Lo resuelve la [spec 006](docs/specs/006-el-agente-ve-el-repo.md): el sandbox se
+  siembra con el repo y el PR lleva sólo el diff ([ADR 0018](docs/adr/0018-el-sandbox-se-siembra-con-el-repo.md)).
 
 Para repetir la verificación:
 
@@ -282,7 +284,7 @@ El límite que muerde en un loop agéntico no es el de tokens sino el de
 ## Tests
 
 ```bash
-npm test        # 189 tests, ~1 s
+npm test        # 219 tests, ~10 s
 ```
 
 Corren **sin base de datos, sin Docker, sin Redis y sin LLM**: la lógica de orquestación se
@@ -296,7 +298,10 @@ hexagonal, y la razón por la que los puertos valen su indirección.
 - `src/application/enqueue-ticket.use-case.test.ts` — qué estados se pueden
   encolar, e idempotencia.
 - `src/application/reap-stale-runs.use-case.test.ts` — el umbral de latido.
-- `src/domain/agent-runner.test.ts` — los tres presupuestos y cuál corta primero.
+- `src/domain/agent-runner.test.ts` — los tres presupuestos y cuál corta primero,
+  y la barandilla que frena `write_file` sobre un archivo del repo sin leer.
+- `src/infrastructure/sandbox/seed-script.test.ts` — la siembra y el export
+  como diff, contra un bash real (sin Docker; se saltean si no hay bash).
 - `src/application/sweep-orphan-sandboxes.use-case.test.ts` — qué container es
   basura y cuál está trabajando.
 - `src/domain/quality-gates.test.ts` — qué es "pasar los gates": rojos,

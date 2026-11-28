@@ -1,0 +1,138 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  buildExportScript,
+  buildSeedScript,
+  parseExportOutput,
+  parseSeedOutput,
+} from './docker.sandbox.js';
+
+/**
+ * La siembra y el filtro del export contra un bash de verdad, sin Docker.
+ *
+ * Los dos scripts son shell armado desde TypeScript: un test que solo mira el
+ * string no ve un `grep` mal citado ni un `tar` que no encuentra el directorio.
+ * Si no hay bash (Windows sin Git), se saltean en vez de mentir que pasan.
+ */
+
+const hasBash = spawnSync('bash', ['-c', 'command -v tar sha1sum base64'], { encoding: 'utf8' })
+  .status === 0;
+
+/** Ruta que bash entiende: en Windows, C:\x -> /c/x (tar lee "C:" como host). */
+function posix(path: string): string {
+  return process.platform === 'win32'
+    ? execFileSync('cygpath', ['-u', path], { encoding: 'utf8' }).trim()
+    : path;
+}
+
+function bash(script: string, input?: Buffer): string {
+  const r = spawnSync('bash', ['-c', script], { input, encoding: 'buffer' });
+  if (r.status !== 0) {
+    throw new Error(`bash salio ${r.status}: ${r.stderr.toString()}`);
+  }
+  return r.stdout.toString('utf8');
+}
+
+/**
+ * Arma un tar.gz con la forma del de GitHub: todo adentro de un directorio
+ * `owner-repo-sha/`. Los archivos se crean con printf para no depender de
+ * como escribe Node en cada sistema.
+ */
+function githubTarball(root: string): Buffer {
+  bash(`
+    set -e
+    src='${root}/src/marcos-playground-abc123'
+    mkdir -p "$src/src" "$src/node_modules/dep"
+    printf '{"name":"playground","scripts":{"test":"node --test"}}' > "$src/package.json"
+    printf 'export const sum = (a, b) => a + b;\\n' > "$src/src/sum.js"
+    printf 'con espacio' > "$src/src/mi archivo.txt"
+    printf 'pesado' > "$src/node_modules/dep/index.js"
+  `);
+  const r = spawnSync('bash', ['-c', `tar -czf - -C '${root}/src' marcos-playground-abc123`], {
+    encoding: 'buffer',
+  });
+  return r.stdout;
+}
+
+function scenario() {
+  const dir = mkdtempSync(join(tmpdir(), 'seed-'));
+  const root = posix(dir);
+  const workspace = `${root}/workspace`;
+  const manifest = `${root}/manifest`;
+  const seeded = parseSeedOutput(
+    bash(buildSeedScript(workspace, manifest), githubTarball(root)),
+  );
+  const exportNow = () =>
+    parseExportOutput(bash(buildExportScript({}, workspace, manifest)));
+  return { dir, workspace, seeded, exportNow, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+test('la siembra abre el tarball sin el directorio de GitHub y lista lo sembrado', { skip: !hasBash }, () => {
+  const s = scenario();
+  try {
+    assert.deepEqual(s.seeded, ['package.json', 'src/mi archivo.txt', 'src/sum.js']);
+    assert.ok(!s.seeded.some((f) => f.includes('node_modules')), 'se poda como el export');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('recien sembrado, el export no trae nada', { skip: !hasBash }, () => {
+  const s = scenario();
+  try {
+    const out = s.exportNow();
+    assert.deepEqual(out.files, []);
+    assert.equal(out.truncated, false);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('el export trae solo lo nuevo y lo modificado', { skip: !hasBash }, () => {
+  const s = scenario();
+  try {
+    bash(`
+      printf 'export const sum = (a, b) => Number(a) + Number(b);\\n' > '${s.workspace}/src/sum.js'
+      mkdir -p '${s.workspace}/test'
+      printf 'test' > '${s.workspace}/test/sum.test.js'
+    `);
+
+    const out = s.exportNow();
+
+    assert.deepEqual(out.files.map((f) => f.path), ['src/sum.js', 'test/sum.test.js']);
+    assert.match(out.files[0]!.content, /Number\(a\)/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('los archivos sin cambios no consumen el presupuesto de bytes', { skip: !hasBash }, () => {
+  const s = scenario();
+  try {
+    bash(`printf 'nuevo' > '${s.workspace}/nuevo.txt'`);
+
+    // Techo de 5 bytes: entra justo "nuevo". Si package.json contara, no.
+    const out = parseExportOutput(
+      bash(buildExportScript({ maxTotalBytes: 5 }, s.workspace, `${posix(s.dir)}/manifest`)),
+    );
+
+    assert.deepEqual(out.files.map((f) => f.path), ['nuevo.txt']);
+    assert.equal(out.truncated, false);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('sin manifest, el export trae todo: el comportamiento de antes', { skip: !hasBash }, () => {
+  const s = scenario();
+  try {
+    const out = parseExportOutput(bash(buildExportScript({}, s.workspace)));
+    assert.equal(out.files.length, 3);
+  } finally {
+    s.cleanup();
+  }
+});

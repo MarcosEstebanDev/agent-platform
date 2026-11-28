@@ -128,6 +128,26 @@ function Evento({ ev }: { ev: AgentEventRecord }) {
       );
     }
 
+    case 'workspace_seeded':
+      return (
+        <div className="ev">
+          <span className="ev-seq">{ev.seq}</span>
+          <span className="ev-text">
+            🌱 repo sembrado desde {String(p.ref ?? '?')}: {String(p.files ?? 0)} archivo(s)
+          </span>
+        </div>
+      );
+
+    case 'write_blocked':
+      return (
+        <div className="ev">
+          <span className="ev-seq">{ev.seq}</span>
+          <span className="ev-fail">
+            🚧 write_file frenado: {String(p.path ?? '')} es del repo y no se leyó
+          </span>
+        </div>
+      );
+
     case 'tool_call_rejected':
       return (
         <div className="ev">

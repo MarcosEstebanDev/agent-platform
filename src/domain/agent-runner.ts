@@ -6,6 +6,7 @@ import {
   type LlmToolDefinition,
 } from './ports/llm.port.js';
 import type { SandboxPort } from './ports/sandbox.port.js';
+import { workspaceRelative } from './workspace.js';
 
 /**
  * El loop del agente. Dominio puro: sólo depende de los dos puertos.
@@ -21,6 +22,17 @@ export type AgentEvent =
   | { type: 'tool_result'; name: string; ok: boolean; preview: string }
   /** El proveedor rechazo un tool call mal generado; se le devolvio al modelo. */
   | { type: 'tool_call_rejected'; reason: string }
+  /**
+   * La barandilla freno un write_file sobre un archivo del repo que el agente
+   * no leyo (spec 006). No es un error de la corrida: se le avisa al modelo.
+   */
+  | { type: 'write_blocked'; path: string }
+  /**
+   * El workspace se sembro con el repo antes de arrancar (spec 006). Lo emite
+   * el caso de uso, como 'artifact': es el principio de la historia que el
+   * rescate cierra.
+   */
+  | { type: 'workspace_seeded'; ref: string; files: number }
   | {
       type: 'done';
       reason: AgentStopReason;
@@ -67,6 +79,15 @@ export const DEFAULT_BUDGET: AgentBudget = {
   maxTokens: 100_000,
 };
 
+/** Lo que la corrida sabe del workspace antes de que el agente empiece. */
+export interface AgentRunContext {
+  /**
+   * Archivos que ya estaban (la siembra del repo), relativos a /workspace.
+   * Sobre estos, write_file exige haberlos leido antes.
+   */
+  seededFiles?: readonly string[];
+}
+
 export interface AgentResult {
   reason: AgentStopReason;
   budget?: ExceededBudget;
@@ -83,6 +104,8 @@ Reglas:
 - Reportá el resultado con honestidad: si los tests fallan, decilo y pegá la salida real.
 - No agregues features, abstracciones ni refactors más allá de lo que la tarea pide.
 - No pidas permiso ni confirmación: trabajás de forma autónoma, nadie va a responderte.
+- Si el workspace ya tiene archivos, son del repo: leé cada archivo antes de modificarlo
+  y conservá lo que no tiene que ver con la tarea. Nunca reescribas un archivo de cero.
 - Antes de terminar, revisá tu último mensaje: si es un plan o una promesa de trabajo
   que todavía no hiciste, hacelo ahora con tool calls en vez de anunciarlo.`;
 
@@ -153,7 +176,11 @@ export class AgentRunner {
   async run(
     task: string,
     onEvent: (event: AgentEvent) => void,
+    context: AgentRunContext = {},
   ): Promise<AgentResult> {
+    // Lo sembrado que el agente todavia no leyo. Leerlo o escribirlo lo saca:
+    // despues de eso, el agente ya sabe que hay adentro.
+    const unread = new Set(context.seededFiles ?? []);
     const messages: LlmMessage[] = [
       { role: 'system', content: SYSTEM_PROMPT },
       { role: 'user', content: task },
@@ -210,7 +237,7 @@ export class AgentRunner {
       for (const call of res.toolCalls) {
         onEvent({ type: 'tool_call', name: call.name, args: call.arguments });
 
-        const output = await this.executeTool(call.name, call.arguments);
+        const output = await this.executeTool(call.name, call.arguments, unread, onEvent);
 
         onEvent({
           type: 'tool_result',
@@ -259,6 +286,8 @@ export class AgentRunner {
   private async executeTool(
     name: string,
     args: Record<string, unknown>,
+    unread: Set<string>,
+    onEvent: (event: AgentEvent) => void,
   ): Promise<{ ok: boolean; text: string }> {
     try {
       switch (name) {
@@ -270,11 +299,29 @@ export class AgentRunner {
           return { ok: r.exitCode === 0, text: parts.join('\n') };
         }
         case 'write_file': {
-          await this.sandbox.writeFile(String(args.path), String(args.content ?? ''));
-          return { ok: true, text: `Escrito: ${args.path}` };
+          const path = String(args.path);
+          const rel = workspaceRelative(path);
+          // Barandilla, no frontera: con bash se puede escribir igual. Apunta
+          // al error que se vio en la verificacion real, que fue reescribir
+          // con write_file un package.json que el agente nunca miro.
+          if (rel !== null && unread.has(rel)) {
+            onEvent({ type: 'write_blocked', path: rel });
+            return {
+              ok: false,
+              text:
+                `Error: ${path} ya existe en el repo y no lo leiste. ` +
+                'Leelo con read_file y despues escribilo completo, conservando lo que no cambia.',
+            };
+          }
+          await this.sandbox.writeFile(path, String(args.content ?? ''));
+          if (rel !== null) unread.delete(rel);
+          return { ok: true, text: `Escrito: ${path}` };
         }
         case 'read_file': {
-          const content = await this.sandbox.readFile(String(args.path));
+          const path = String(args.path);
+          const content = await this.sandbox.readFile(path);
+          const rel = workspaceRelative(path);
+          if (rel !== null) unread.delete(rel);
           return { ok: true, text: content };
         }
         default:

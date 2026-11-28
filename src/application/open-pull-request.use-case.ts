@@ -1,6 +1,11 @@
 import { branchFor, buildPullRequestBody } from '../domain/pull-request-body.js';
 import type { TicketRepositoryPort } from '../domain/ports/ticket-repository.port.js';
-import { VcsError, type PullRequestRef, type VcsPort } from '../domain/ports/vcs.port.js';
+import {
+  VcsError,
+  type PullRequestRef,
+  type RepoSnapshot,
+  type VcsPort,
+} from '../domain/ports/vcs.port.js';
 import type { Ticket } from '../domain/ticket.js';
 
 export interface DeliveryConfig {
@@ -16,7 +21,16 @@ export interface DeliveryConfig {
   secrets?: readonly string[];
   /** Cuantos sufijos se prueban si la rama ya existe. */
   maxBranchAttempts?: number;
+  /** Techo del tarball del repo (spec 006). Default 20 MB. */
+  maxSnapshotBytes?: number;
 }
+
+/** El repo listo para sembrar, con el nombre para contarselo al agente. */
+export interface Checkout extends RepoSnapshot {
+  repo: string;
+}
+
+const DEFAULT_MAX_SNAPSHOT_BYTES = 20 * 1024 * 1024;
 
 export type OpenPullRequestResult =
   | { ok: true; ticket: Ticket; pullRequest: PullRequestRef; branch: string }
@@ -59,6 +73,26 @@ export class OpenPullRequestUseCase {
       await this.vcs.checkAccess(this.config.repo);
     } catch (err) {
       throw new Error(this.redact(message(err)));
+    }
+  }
+
+  /**
+   * El repo sobre el que va a trabajar el agente (spec 006).
+   *
+   * Desde la rama del ticket si ya existe —en un reintento por gates el
+   * agente tiene que partir de lo que hizo— y desde la base si no. Vive aca
+   * y no en RunTicket porque es el que sabe que repo, que base y que secretos
+   * tachar.
+   */
+  async checkout(branch: string | null): Promise<Checkout> {
+    const ref = branch ?? this.config.base;
+    try {
+      const snapshot = await this.vcs.fetchSnapshot(this.config.repo, ref, {
+        maxBytes: this.config.maxSnapshotBytes ?? DEFAULT_MAX_SNAPSHOT_BYTES,
+      });
+      return { ...snapshot, repo: this.config.repo };
+    } catch (err) {
+      throw new Error(this.redact(`No se pudo bajar el repo en ${ref}: ${message(err)}`));
     }
   }
 

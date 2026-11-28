@@ -75,7 +75,15 @@ export interface AgentRun {
 
 export interface AgentEventRecord {
   seq: number;
-  type: 'text' | 'tool_call' | 'tool_result' | 'tool_call_rejected' | 'artifact' | 'done';
+  type:
+    | 'text'
+    | 'tool_call'
+    | 'tool_result'
+    | 'tool_call_rejected'
+    | 'write_blocked'
+    | 'workspace_seeded'
+    | 'artifact'
+    | 'done';
   payload: Record<string, unknown>;
   at: string;
 }

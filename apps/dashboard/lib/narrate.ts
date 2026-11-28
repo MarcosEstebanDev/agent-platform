@@ -175,6 +175,22 @@ export function narrateRunEvent(run: RunInfo, n: number, ev: RunEvent): ConsoleL
         tone: 'warn',
       }];
 
+    case 'workspace_seeded':
+      return [{
+        ...base,
+        icon: '🌱',
+        text: `Siembra el sandbox con el repo en ${String(p.ref ?? '?')} (${String(p.files ?? 0)} archivo(s))`,
+        tone: 'muted',
+      }];
+
+    case 'write_blocked':
+      return [{
+        ...base,
+        icon: '🚧',
+        text: `Frena la escritura de ${String(p.path ?? '')}: es del repo y el agente no lo leyó`,
+        tone: 'warn',
+      }];
+
     case 'artifact': {
       if (p.error) {
         return [{ ...base, icon: '📦', text: `No se pudo rescatar el trabajo: ${clip(String(p.error))}`, tone: 'fail' }];

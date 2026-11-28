@@ -14,6 +14,7 @@ import type {
   ExportOptions,
   SandboxPort,
   WorkspaceExport,
+  SeededWorkspace,
   WorkspaceFile,
 } from '../domain/ports/sandbox.port.js';
 import type {
@@ -31,6 +32,7 @@ import type { CheckRun, QualityGatePort } from '../domain/ports/quality-gate.por
 import {
   VcsError,
   type CommitFile,
+  type RepoSnapshot,
   type PullRequestRef,
   type VcsPort,
 } from '../domain/ports/vcs.port.js';
@@ -318,6 +320,14 @@ export class FakeSandbox implements SandboxPort {
   filesAtExport: number | null = null;
   /** Estado del sandbox al momento de exportar. */
   stoppedAtExport: number | null = null;
+  /** Lo que "trae el repo" al sembrar. El test lo configura. */
+  seededFiles: string[] = [];
+  /** Los archivos con que se sembro, en orden. Vacio si nunca se sembro. */
+  readonly seeds: Uint8Array[] = [];
+  seedFails?: Error;
+  /** Rutas que pidio leer el agente, en orden. */
+  readonly reads: string[] = [];
+  readonly writes: Array<{ path: string; content: string }> = [];
 
   async start(): Promise<void> {
     this.started++;
@@ -326,9 +336,18 @@ export class FakeSandbox implements SandboxPort {
     this.commands.push(command);
     return { stdout: 'ok', stderr: '', exitCode: 0 };
   }
-  async writeFile(): Promise<void> {}
-  async readFile(): Promise<string> {
+  async writeFile(path: string, content: string): Promise<void> {
+    this.writes.push({ path, content });
+  }
+  async readFile(path: string): Promise<string> {
+    this.reads.push(path);
     return '';
+  }
+  async seedWorkspace(archive: Uint8Array): Promise<SeededWorkspace> {
+    if (this.started === 0) throw new Error('El sandbox no esta iniciado.');
+    if (this.seedFails) throw this.seedFails;
+    this.seeds.push(archive);
+    return { files: [...this.seededFiles] };
   }
 
   async exportFiles(_options?: ExportOptions): Promise<WorkspaceExport> {
@@ -400,6 +419,9 @@ export class FakeVcs implements VcsPort {
   failAccess?: VcsError;
   failCommit?: VcsError;
   failOpenPr?: VcsError;
+  failSnapshot?: VcsError;
+  /** Refs que se bajaron, en orden. */
+  readonly snapshots: string[] = [];
 
   /** Simula ramas que ya existen en el repo y no son nuestras. */
   seedBranch(branch: string): void {
@@ -409,6 +431,12 @@ export class FakeVcs implements VcsPort {
   async checkAccess(repo: string): Promise<void> {
     this.accessChecks.push(repo);
     if (this.failAccess) throw this.failAccess;
+  }
+
+  async fetchSnapshot(repo: string, ref: string): Promise<RepoSnapshot> {
+    this.snapshots.push(ref);
+    if (this.failSnapshot) throw this.failSnapshot;
+    return { ref, archive: new TextEncoder().encode(`tar:${repo}@${ref}`) };
   }
 
   async commitFiles(input: {

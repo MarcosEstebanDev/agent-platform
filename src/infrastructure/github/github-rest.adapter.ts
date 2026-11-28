@@ -7,6 +7,7 @@ import {
   VcsError,
   type CommitFile,
   type PullRequestRef,
+  type RepoSnapshot,
   type VcsPort,
 } from '../../domain/ports/vcs.port.js';
 import { extractFailure } from './job-log.js';
@@ -48,6 +49,71 @@ export class GitHubRestAdapter implements VcsPort, QualityGatePort {
 
   async checkAccess(repo: string): Promise<void> {
     await this.request('GET', `/repos/${repo}`);
+  }
+
+  /**
+   * El repo como tar.gz, en una sola request (ADR 0018).
+   *
+   * GitHub responde 302 a codeload con una URL firmada: fetch sigue el
+   * redirect y no reenvia el Authorization a otro origen. El techo se aplica
+   * leyendo el stream, no despues: un repo de un giga no tiene que terminar
+   * en memoria para enterarse de que no entraba.
+   */
+  async fetchSnapshot(
+    repo: string,
+    ref: string,
+    options: { maxBytes?: number } = {},
+  ): Promise<RepoSnapshot> {
+    const maxBytes = options.maxBytes ?? Number.POSITIVE_INFINITY;
+    const path = `/repos/${repo}/tarball/${ref}`;
+    let res: Response;
+    try {
+      res = await this.fetchFn(`${this.baseUrl}${path}`, {
+        headers: {
+          authorization: `Bearer ${this.options.token}`,
+          'x-github-api-version': '2022-11-28',
+        },
+      });
+    } catch (err) {
+      throw new VcsError('unavailable', this.redact(`GitHub no respondio: ${String(err)}`));
+    }
+    if (!res.ok) throw await this.httpError(res, `GET ${path}`);
+
+    const tooLarge = (bytes: number) =>
+      new VcsError(
+        'too_large',
+        `El repo ${repo} en ${ref} pesa mas de ${bytes} bytes comprimido (techo ${maxBytes})`,
+      );
+
+    const declared = Number(res.headers.get('content-length') ?? NaN);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await res.body?.cancel();
+      throw tooLarge(declared);
+    }
+
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    if (res.body) {
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel();
+          throw tooLarge(total);
+        }
+        chunks.push(value);
+      }
+    }
+
+    const archive = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      archive.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return { ref, archive };
   }
 
   async commitFiles(input: {
@@ -278,23 +344,27 @@ export class GitHubRestAdapter implements VcsPort, QualityGatePort {
       return (text ? JSON.parse(text) : undefined) as T;
     }
 
+    throw await this.httpError(res, `${method} ${path.split('?')[0]}`);
+  }
+
+  /** Traduce un status de GitHub a un VcsError que el caso de uso sabe decidir. */
+  private async httpError(res: Response, where: string): Promise<VcsError> {
     const detail = this.redact(await errorMessage(res));
-    const where = `${method} ${path.split('?')[0]}`;
     switch (res.status) {
       case 401:
-        throw new VcsError('forbidden', `GitHub rechazo el token (401) en ${where}. ¿Vencio?`);
+        return new VcsError('forbidden', `GitHub rechazo el token (401) en ${where}. ¿Vencio?`);
       case 403:
-        throw new VcsError(
+        return new VcsError(
           'forbidden',
           `Sin permiso (403) en ${where}: ${detail}. Al token le falta ` +
             '"Contents: Read and write" o "Pull requests: Read and write" sobre el repo.',
         );
       case 404:
-        throw new VcsError('not_found', `No encontrado (404) en ${where}: ${detail}`);
+        return new VcsError('not_found', `No encontrado (404) en ${where}: ${detail}`);
       case 422:
-        throw new GitHubHttpError(422, `GitHub rechazo la operacion (422) en ${where}: ${detail}`);
+        return new GitHubHttpError(422, `GitHub rechazo la operacion (422) en ${where}: ${detail}`);
       default:
-        throw new VcsError('unavailable', `GitHub respondio ${res.status} en ${where}: ${detail}`);
+        return new VcsError('unavailable', `GitHub respondio ${res.status} en ${where}: ${detail}`);
     }
   }
 
