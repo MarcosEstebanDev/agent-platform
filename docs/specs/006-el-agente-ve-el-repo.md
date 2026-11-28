@@ -133,3 +133,16 @@ pidió `multiply(a, b)` con tests y un script `test:watch` en el `package.json`.
 
 La barandilla de `write_file` no se disparó porque el agente leyó todo antes.
 Está cubierta por los tests del loop.
+
+### Borrados (2026-11-28, ADR 0019)
+
+Contra el mismo repo y modelo, con `src/legacy.js` y su test agregados a `main`
+como código muerto. El ticket pidió borrarlos con `rm` y correr `npm test`.
+
+- El agente corrió `rm -f src/legacy.js test/legacy.test.js` y `npm test` en
+  verde, en 7 iteraciones.
+- [PR #9](https://github.com/MarcosEstebanDev/agent-platform-playground/pull/9):
+  el diff tiene **sólo** los dos borrados (−5 y −7 líneas), 0 archivos
+  escritos, y el cuerpo los lista en "Archivos borrados".
+- `run_artifacts.deleted` guardó las dos rutas. CI en verde → `DONE`.
+  `agent_events` sin rastros del PAT (0 filas).
