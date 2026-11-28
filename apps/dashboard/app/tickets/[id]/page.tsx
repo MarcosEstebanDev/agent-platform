@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import { StatusBadge } from '@/components/badges';
 import { RunButton } from '@/components/run-button';
 import { RunsPanel } from '@/components/runs-panel';
+import { TicketConsole } from '@/components/ticket-console';
 import {
   ApiUnreachableError,
   getTicket,
@@ -56,6 +57,9 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
           ) : null}
         </div>
       </div>
+
+      <h2>Qué está pasando</h2>
+      <TicketConsole ticketId={ticket.id} status={ticket.status} />
 
       {ticket.prUrl || ticket.statusReason ? (
         <>

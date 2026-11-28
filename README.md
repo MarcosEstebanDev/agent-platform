@@ -26,7 +26,7 @@ Los problemas concretos que resuelve, y dónde está la respuesta:
 | Que no haya credenciales dentro del sandbox | Git no entra. Clonar, commitear y pushear pasan del lado del orquestador, así que no hay token adentro que proteger | [ADR 0010](docs/adr/0010-git-fuera-del-sandbox.md) |
 | El agente se autoaprueba ("all tests pass") | La lista blanca no tiene `IN_PROGRESS → DONE`. El agente termina en un PR, y DONE lo dan los checks de CI que el agente no puede escribir: regla pura en el dominio, webhook firmado + poller de respaldo, tope de 3 rechazos | [ADR 0013](docs/adr/0013-el-veredicto-de-los-gates-vive-en-el-dominio.md) |
 | Que el PR falle y haya que volver a pagar al agente | La rama se guarda apenas se pushea, antes del PR. Reintentar el PR usa el trabajo ya rescatado: cero tokens | [ADR 0012](docs/adr/0012-pull-requests-por-la-api-rest.md) |
-| Probar todo esto sin levantar nada | Puertos + dobles: **156 tests en ~1 s**, sin base, sin Docker, sin Redis, sin LLM y sin GitHub | [Tests](#tests) |
+| Probar todo esto sin levantar nada | Puertos + dobles: **172 tests en ~1 s**, sin base, sin Docker, sin Redis, sin LLM y sin GitHub | [Tests](#tests) |
 
 > Proyecto de portfolio. El objetivo es mostrar el **criterio detrás de cada
 > decisión** —documentado como ADRs, incluidas las veces que el diseño chocó
@@ -98,7 +98,8 @@ ninguna credencial cruza esa frontera — ver
 | **1b** | Async: cola, reaper por latido, presupuestos, DLQ — [spec 002](docs/specs/002-ejecucion-asincrona.md) | ✅ verificado |
 | **—** | Dashboard: tablero + traza en vivo | ✅ |
 | **—** | Rescate del workspace + limpieza de containers huérfanos | ✅ verificado |
-| **—** | Tests (156) + 15 ADRs + 5 specs | ✅ |
+| **—** | Consola narrada: historia del ticket + traza en un solo flujo — [ADR 0016](docs/adr/0016-historia-del-ticket.md) | ✅ |
+| **—** | Tests (172) + 16 ADRs + 5 specs | ✅ |
 | 2 | Ramas y pull requests — [spec 003](docs/specs/003-pull-requests.md) | ✅ verificado |
 | 3 | Gates de calidad — [spec 004](docs/specs/004-gates-de-calidad.md) | ✅ verificado |
 | 4 | Multiagente: Tech Lead → Developer / Reviewer / QA | ⬜ |
@@ -116,7 +117,7 @@ Requiere **Docker Desktop corriendo** y Node 22+.
 
 ```bash
 npm install
-npm test             # 156 tests — sin base, sin Docker, sin Redis, sin LLM, sin GitHub
+npm test             # 172 tests — sin base, sin Docker, sin Redis, sin LLM, sin GitHub
 npm run smoke        # verifica el sandbox — no necesita ninguna key
 
 cp .env.example .env # completar LLM_API_KEY
@@ -167,6 +168,7 @@ curl -X POST localhost:3000/tickets/<id>/run
 # consultar
 curl localhost:3000/tickets
 curl localhost:3000/tickets?status=DONE
+curl localhost:3000/tickets/<id>/history   # estados, PR, CI (?after=)
 curl localhost:3000/tickets/<id>/runs
 curl "localhost:3000/tickets/<id>/runs/<runId>/events?after=0"
 
@@ -279,7 +281,7 @@ El límite que muerde en un loop agéntico no es el de tokens sino el de
 ## Tests
 
 ```bash
-npm test        # 156 tests, ~1 s
+npm test        # 172 tests, ~1 s
 ```
 
 Corren **sin base de datos, sin Docker, sin Redis y sin LLM**: la lógica de orquestación se

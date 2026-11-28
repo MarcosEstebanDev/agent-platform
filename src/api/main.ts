@@ -17,6 +17,7 @@ console.log('  POST   /tickets                         { "title": "...", "task":
 console.log('  GET    /tickets                         ?status=BACKLOG');
 console.log('  GET    /tickets/:id');
 console.log('  POST   /tickets/:id/run                 202: encola, no ejecuta');
+console.log('  GET    /tickets/:id/history             historia del ticket (?after=&limit=)');
 console.log('  GET    /tickets/:id/runs                estado de cada corrida');
 console.log('  GET    /tickets/:id/runs/:runId/events  traza (?after=&limit=)');
 console.log('  POST   /tickets/:id/pull-request        reintenta el PR sin reejecutar al agente');

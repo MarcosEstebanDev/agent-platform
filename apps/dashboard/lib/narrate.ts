@@ -1,0 +1,237 @@
+/**
+ * La consola narrada: traduce la historia del ticket y la traza de sus
+ * corridas a frases en criollo, en un solo flujo ordenado por hora.
+ *
+ * Funciones puras a proposito: la consola (componente) solo trae datos y
+ * dibuja; que significa cada evento se decide aca, y se puede probar sin
+ * levantar nada.
+ */
+
+export type Tone = 'info' | 'agent' | 'ok' | 'fail' | 'warn' | 'muted';
+
+export interface ConsoleLine {
+  /** Unico y estable entre refrescos: es la key de React. */
+  key: string;
+  at: Date;
+  icon: string;
+  text: string;
+  tone: Tone;
+  /** Link opcional (el PR). */
+  href?: string;
+  /** El evento tal cual vino de la API, para el modo crudo. */
+  raw: { source: string; type: string; payload: unknown };
+}
+
+export interface HistoryEvent {
+  id: number;
+  type: string;
+  payload: Record<string, unknown>;
+  at: string;
+}
+
+export interface RunEvent {
+  seq: number;
+  type: string;
+  payload: Record<string, unknown>;
+  at: string;
+}
+
+export interface RunInfo {
+  id: string;
+  startedAt: string;
+  finishedAt: string | null;
+  outcome: string | null;
+  iterations: number;
+  error: string | null;
+}
+
+const STATE_TEXT: Record<string, { icon: string; text: string; tone: Tone }> = {
+  ASSIGNED: { icon: '📋', text: 'Ticket asignado: está en la cola del worker', tone: 'info' },
+  IN_PROGRESS: { icon: '🤖', text: 'El agente empezó a trabajar', tone: 'info' },
+  PR_OPEN: { icon: '📬', text: 'Trabajo entregado como Pull Request', tone: 'info' },
+  CHECKS_RUNNING: { icon: '⏳', text: 'GitHub está corriendo los tests (CI)', tone: 'info' },
+  CHECKS_PASSED: { icon: '🟢', text: 'CI en verde', tone: 'ok' },
+  CHANGES_REQUESTED: { icon: '🔴', text: 'CI rechazó el PR', tone: 'fail' },
+  DONE: { icon: '✅', text: 'DONE: CI aprobó el trabajo', tone: 'ok' },
+  FAILED: { icon: '❌', text: 'FAILED', tone: 'fail' },
+};
+
+const MAX_TEXT = 220;
+
+function clip(text: string, max = MAX_TEXT): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+export function narrateHistory(ev: HistoryEvent): ConsoleLine[] {
+  const base = {
+    at: new Date(ev.at),
+    raw: { source: 'ticket', type: ev.type, payload: ev.payload },
+  };
+  const key = `h-${ev.id}`;
+  const p = ev.payload;
+
+  switch (ev.type) {
+    case 'created':
+      return [{ ...base, key, icon: '🎫', text: `Ticket creado: "${String(p.title ?? '')}"`, tone: 'info' }];
+
+    case 'status_changed': {
+      const to = String(p.to ?? '');
+      const s = STATE_TEXT[to] ?? { icon: '➡️', text: `Estado: ${to}`, tone: 'info' as Tone };
+      // Volver a ASSIGNED desde CHANGES_REQUESTED es un reintento, no una
+      // asignacion nueva: contarlo asi es lo que hace entendible el ciclo.
+      if (to === 'ASSIGNED' && p.from === 'CHANGES_REQUESTED') {
+        return [{ ...base, key, icon: '🔁', text: 'Reintento: vuelve al agente con el feedback de CI', tone: 'warn' }];
+      }
+      if (to === 'ASSIGNED' && p.from === 'FAILED') {
+        return [{ ...base, key, icon: '🔄', text: 'Reintento manual: alguien volvió a ejecutar el ticket', tone: 'warn' }];
+      }
+      return [{ ...base, key, ...s }];
+    }
+
+    case 'delivery': {
+      const c = (p.changes ?? {}) as Record<string, unknown>;
+      const lines: ConsoleLine[] = [];
+      if (typeof c.prUrl === 'string') {
+        lines.push({
+          ...base,
+          key: `${key}-pr`,
+          icon: '🔗',
+          text: `PR #${String(c.prNumber ?? '')} abierto`,
+          tone: 'info',
+          href: c.prUrl,
+        });
+      } else if (typeof c.branch === 'string') {
+        lines.push({ ...base, key: `${key}-branch`, icon: '🌿', text: `Commit en la rama ${c.branch}`, tone: 'muted' });
+      }
+      if (typeof c.gateAttempts === 'number' && c.gateAttempts > 0) {
+        lines.push({ ...base, key: `${key}-att`, icon: '🧮', text: `Rechazos de CI: ${c.gateAttempts} de 3`, tone: 'fail' });
+      }
+      if (typeof c.gateFeedback === 'string') {
+        lines.push({ ...base, key: `${key}-fb`, icon: '📝', text: `Feedback para el agente: ${clip(c.gateFeedback)}`, tone: 'muted' });
+      }
+      // run_error ya lo cuenta el cierre de la corrida (narrateRun): repetirlo
+      // aca muestra el mismo error dos veces seguidas.
+      if (typeof c.statusReason === 'string' && !c.statusReason.startsWith('run_error:')) {
+        lines.push({ ...base, key: `${key}-why`, icon: 'ℹ️', text: `Motivo: ${reasonText(c.statusReason)}`, tone: 'warn' });
+      }
+      return lines;
+    }
+
+    default:
+      return [{ ...base, key, icon: '•', text: ev.type, tone: 'muted' }];
+  }
+}
+
+function reasonText(reason: string): string {
+  if (reason === 'gates_exhausted') return 'CI rechazó 3 veces, se agotaron los intentos (gates_exhausted)';
+  if (reason === 'checks_failed') return 'CI rechazó este intento (checks_failed)';
+  if (reason === 'checks_timeout') return 'CI no respondió a tiempo (checks_timeout)';
+  if (reason.startsWith('run_error:')) return `la corrida falló: ${clip(reason.slice(10))}`;
+  return clip(reason);
+}
+
+export function narrateRunEvent(run: RunInfo, n: number, ev: RunEvent): ConsoleLine[] {
+  const base = {
+    key: `r-${run.id}-${ev.seq}`,
+    at: new Date(ev.at),
+    raw: { source: `corrida ${n}`, type: ev.type, payload: ev.payload },
+  };
+  const p = ev.payload;
+
+  switch (ev.type) {
+    case 'text':
+      return [{ ...base, icon: '💭', text: `El agente dice: "${clip(String(p.text ?? ''))}"`, tone: 'agent' }];
+
+    case 'tool_call': {
+      const args = (p.args ?? {}) as Record<string, unknown>;
+      if (p.name === 'bash') {
+        return [{ ...base, icon: '⚙️', text: `Ejecuta: ${clip(String(args.command ?? ''), 160)}`, tone: 'agent' }];
+      }
+      if (p.name === 'write_file') {
+        return [{ ...base, icon: '✍️', text: `Escribe ${String(args.path ?? '')}`, tone: 'agent' }];
+      }
+      if (p.name === 'read_file') {
+        return [{ ...base, icon: '👀', text: `Lee ${String(args.path ?? '')}`, tone: 'agent' }];
+      }
+      return [{ ...base, icon: '🔧', text: `Usa ${String(p.name ?? '')}`, tone: 'agent' }];
+    }
+
+    case 'tool_result': {
+      // Escribir y leer siempre "salen bien" salvo error: no vale una linea.
+      const ok = p.ok === true;
+      if (ok && p.name !== 'bash') return [];
+      const preview = clip(String(p.preview ?? ''), 160);
+      return ok
+        ? [{ ...base, icon: '  ✓', text: preview, tone: 'ok' }]
+        : [{ ...base, icon: '  ✗', text: preview, tone: 'fail' }];
+    }
+
+    case 'tool_call_rejected':
+      return [{
+        ...base,
+        icon: '⚠️',
+        text: `El proveedor rechazó un tool call mal armado; se le avisa al modelo y sigue (${clip(String(p.reason ?? ''), 120)})`,
+        tone: 'warn',
+      }];
+
+    case 'artifact': {
+      if (p.error) {
+        return [{ ...base, icon: '📦', text: `No se pudo rescatar el trabajo: ${clip(String(p.error))}`, tone: 'fail' }];
+      }
+      return [{
+        ...base,
+        icon: '📦',
+        text: `Rescata ${String(p.files ?? 0)} archivo(s) (${String(p.bytes ?? 0)} B) antes de destruir el sandbox`,
+        tone: 'muted',
+      }];
+    }
+
+    case 'done': {
+      const reason = String(p.reason ?? '');
+      if (reason === 'completed') {
+        return [{ ...base, icon: '🏁', text: `Corrida ${n} terminada: el agente da la tarea por hecha`, tone: 'ok' }];
+      }
+      const extra = p.budget ? ` (${String(p.budget)})` : '';
+      return [{ ...base, icon: '🛑', text: `Corrida ${n} cortada: ${reason}${extra}`, tone: 'fail' }];
+    }
+
+    default:
+      return [{ ...base, icon: '•', text: ev.type, tone: 'muted' }];
+  }
+}
+
+/** Arranque y cierre de cada corrida, que no son eventos de la traza. */
+export function narrateRun(run: RunInfo, n: number): ConsoleLine[] {
+  const lines: ConsoleLine[] = [{
+    key: `run-${run.id}-start`,
+    at: new Date(run.startedAt),
+    icon: '🚀',
+    text: `Arranca la corrida ${n} en un sandbox Docker nuevo`,
+    tone: 'info',
+    raw: { source: `corrida ${n}`, type: 'run_started', payload: { runId: run.id } },
+  }];
+  // Un error no deja 'done' en la traza: el cierre es lo unico que lo cuenta.
+  if (run.finishedAt && run.outcome === 'error') {
+    lines.push({
+      key: `run-${run.id}-end`,
+      at: new Date(run.finishedAt),
+      icon: '💥',
+      text: `Corrida ${n} falló: ${clip(run.error ?? 'sin detalle')}`,
+      tone: 'fail',
+      raw: { source: `corrida ${n}`, type: 'run_finished', payload: { outcome: run.outcome, error: run.error } },
+    });
+  }
+  return lines;
+}
+
+/**
+ * Orden estable: por hora y, empatando, por orden de llegada. Varios eventos
+ * caen en el mismo milisegundo y el orden de cada fuente es el verdadero.
+ */
+export function sortLines(lines: ConsoleLine[]): ConsoleLine[] {
+  return lines
+    .map((line, i) => ({ line, i }))
+    .sort((a, b) => a.line.at.getTime() - b.line.at.getTime() || a.i - b.i)
+    .map(({ line }) => line);
+}

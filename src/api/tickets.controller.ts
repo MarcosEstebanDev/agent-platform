@@ -93,6 +93,23 @@ export class TicketsController {
     return this.tickets.listRuns(id);
   }
 
+  /**
+   * Historia del ticket: estados, PR, rechazos de CI (ADR 0016).
+   * `after` es el ultimo `id` que el cliente ya vio.
+   */
+  @Get(':id/history')
+  async history(
+    @Param('id') id: string,
+    @Query('after') after?: string,
+    @Query('limit') limit?: string,
+  ) {
+    await this.requireTicket(id);
+    return this.tickets.listTicketEvents(id, {
+      after: parsePositiveInt(after, 'after'),
+      limit: parsePositiveInt(limit, 'limit'),
+    });
+  }
+
   /** Traza de una corrida. `after` es el ultimo `seq` que el cliente ya vio. */
   @Get(':id/runs/:runId/events')
   async events(

@@ -47,7 +47,8 @@ model Ticket {
   createdAt DateTime     @default(now()) @map("created_at")
   updatedAt DateTime     @updatedAt @map("updated_at")
 
-  runs AgentRun[]
+  runs    AgentRun[]
+  history TicketEvent[]
 
   @@index([status])
   /// El webhook de GitHub solo conoce el numero de PR.
@@ -119,4 +120,21 @@ model AgentEvent {
 
   @@unique([runId, seq])
   @@map("agent_events")
+}
+
+/// La historia del ticket: estados, PR, rechazos de CI, motivos. Append-only
+/// como la traza, y la escribe el repositorio en la misma transaccion que el
+/// cambio (ADR 0016). La traza cuenta cada corrida por dentro; esto cuenta lo
+/// que pasa entre corridas.
+model TicketEvent {
+  /// Autoincremental y no uuid: es el cursor de la consola (`?after=`).
+  id       Int      @id @default(autoincrement())
+  ticketId String   @map("ticket_id")
+  ticket   Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  type     String
+  payload  Json
+  at       DateTime @default(now())
+
+  @@index([ticketId, id])
+  @@map("ticket_events")
 }

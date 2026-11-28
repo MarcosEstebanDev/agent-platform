@@ -22,8 +22,10 @@ import type {
   AgentRunSummary,
   StaleRun,
   StoredArtifact,
+  TicketEventRecord,
   TicketRepositoryPort,
 } from '../domain/ports/ticket-repository.port.js';
+import { deliveryEvent, type TicketHistoryEvent } from '../domain/ticket-history.js';
 import { OpenPullRequestUseCase } from './open-pull-request.use-case.js';
 import type { CheckRun, QualityGatePort } from '../domain/ports/quality-gate.port.js';
 import {
@@ -65,7 +67,10 @@ export class FakeTicketRepository implements TicketRepositoryPort {
   readonly events: Array<{ runId: string; seq: number; event: AgentEvent }> = [];
   readonly finished: Array<{ runId: string; summary: AgentRunSummary }> = [];
   readonly heartbeats: string[] = [];
+  /** La historia de los tickets, como `ticket_events` (ADR 0016). */
+  readonly history: Array<TicketEventRecord & { ticketId: string }> = [];
   private runCounter = 0;
+  private historyCounter = 0;
 
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -106,8 +111,22 @@ export class FakeTicketRepository implements TicketRepositoryPort {
   }
 
   async create(input: { title: string; task: string }): Promise<Ticket> {
-    const ticket = this.seed('BACKLOG', `T-${this.tickets.size + 1}`);
-    return { ...ticket, title: input.title, task: input.task };
+    const seeded = this.seed('BACKLOG', `T-${this.tickets.size + 1}`);
+    const ticket = { ...seeded, title: input.title, task: input.task };
+    this.tickets.set(ticket.id, ticket);
+    this.record(ticket.id, { type: 'created', title: input.title });
+    return ticket;
+  }
+
+  private record(ticketId: string, event: TicketHistoryEvent): void {
+    const { type, ...payload } = event;
+    this.history.push({
+      id: ++this.historyCounter,
+      ticketId,
+      type,
+      payload,
+      at: new Date(this.now()),
+    });
   }
 
   async findById(id: string): Promise<Ticket | null> {
@@ -131,6 +150,7 @@ export class FakeTicketRepository implements TicketRepositoryPort {
     assertTransition(expectedFrom, to);
     const updated = { ...ticket, status: to, updatedAt: new Date(this.now()) };
     this.tickets.set(id, updated);
+    this.record(id, { type: 'status_changed', from: expectedFrom, to });
     return updated;
   }
 
@@ -139,7 +159,20 @@ export class FakeTicketRepository implements TicketRepositoryPort {
     if (!ticket) return null;
     const updated = { ...ticket, ...patch, updatedAt: new Date(this.now()) };
     this.tickets.set(id, updated);
+    const event = deliveryEvent(patch);
+    if (event) this.record(id, event);
     return updated;
+  }
+
+  async listTicketEvents(
+    ticketId: string,
+    options: { after?: number; limit?: number } = {},
+  ): Promise<TicketEventRecord[]> {
+    const limit = Math.min(Math.max(options.limit ?? 200, 1), 500);
+    return this.history
+      .filter((e) => e.ticketId === ticketId && e.id > (options.after ?? 0))
+      .slice(0, limit)
+      .map(({ ticketId: _, ...e }) => e);
   }
 
   async findByPullRequest(prNumber: number): Promise<Ticket | null> {

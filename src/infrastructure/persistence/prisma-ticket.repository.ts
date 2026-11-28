@@ -1,4 +1,4 @@
-import type { PrismaClient } from '../../generated/prisma/client.js';
+import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import type { AgentEvent } from '../../domain/agent-runner.js';
 import type {
   AgentEventRecord,
@@ -7,8 +7,10 @@ import type {
   RunOutcome,
   StaleRun,
   StoredArtifact,
+  TicketEventRecord,
   TicketRepositoryPort,
 } from '../../domain/ports/ticket-repository.port.js';
+import { deliveryEvent, type TicketHistoryEvent } from '../../domain/ticket-history.js';
 import type {
   SkippedFile,
   WorkspaceExport,
@@ -20,7 +22,11 @@ export class PrismaTicketRepository implements TicketRepositoryPort {
   constructor(private readonly prisma: PrismaClient) {}
 
   async create(input: { title: string; task: string }): Promise<Ticket> {
-    return this.prisma.ticket.create({ data: input });
+    return this.prisma.$transaction(async (tx) => {
+      const ticket = await tx.ticket.create({ data: input });
+      await record(tx, ticket.id, { type: 'created', title: input.title });
+      return ticket;
+    });
   }
 
   async findById(id: string): Promise<Ticket | null> {
@@ -46,18 +52,40 @@ export class PrismaTicketRepository implements TicketRepositoryPort {
     expectedFrom: TicketStatus,
     to: TicketStatus,
   ): Promise<Ticket | null> {
-    const { count } = await this.prisma.ticket.updateMany({
-      where: { id, status: expectedFrom },
-      data: { status: to },
+    return this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.ticket.updateMany({
+        where: { id, status: expectedFrom },
+        data: { status: to },
+      });
+      // CAS perdido: no hubo cambio, asi que tampoco hay historia que contar.
+      if (count === 0) return null;
+      await record(tx, id, { type: 'status_changed', from: expectedFrom, to });
+      return tx.ticket.findUnique({ where: { id } });
     });
-    if (count === 0) return null;
-    return this.prisma.ticket.findUnique({ where: { id } });
   }
 
   async updateDelivery(id: string, patch: Partial<TicketDelivery>): Promise<Ticket | null> {
-    const { count } = await this.prisma.ticket.updateMany({ where: { id }, data: patch });
-    if (count === 0) return null;
-    return this.prisma.ticket.findUnique({ where: { id } });
+    return this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.ticket.updateMany({ where: { id }, data: patch });
+      if (count === 0) return null;
+      const event = deliveryEvent(patch);
+      if (event) await record(tx, id, event);
+      return tx.ticket.findUnique({ where: { id } });
+    });
+  }
+
+  async listTicketEvents(
+    ticketId: string,
+    options: { after?: number; limit?: number } = {},
+  ): Promise<TicketEventRecord[]> {
+    const limit = Math.min(Math.max(options.limit ?? 200, 1), 500);
+    const rows = await this.prisma.ticketEvent.findMany({
+      where: { ticketId, ...(options.after !== undefined && { id: { gt: options.after } }) },
+      orderBy: { id: 'asc' },
+      take: limit,
+      select: { id: true, type: true, payload: true, at: true },
+    });
+    return rows as TicketEventRecord[];
   }
 
   async findByPullRequest(prNumber: number): Promise<Ticket | null> {
@@ -199,4 +227,16 @@ export class PrismaTicketRepository implements TicketRepositoryPort {
       select: { seq: true, type: true, payload: true, at: true },
     });
   }
+}
+
+/** Escribe un evento de historia dentro de la transaccion del cambio. */
+async function record(
+  tx: Prisma.TransactionClient,
+  ticketId: string,
+  event: TicketHistoryEvent,
+): Promise<void> {
+  const { type, ...payload } = event;
+  await tx.ticketEvent.create({
+    data: { ticketId, type, payload: payload as Prisma.InputJsonValue },
+  });
 }
