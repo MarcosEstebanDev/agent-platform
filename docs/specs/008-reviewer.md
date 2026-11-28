@@ -50,3 +50,28 @@ Reviewer. Por cada corrida reporta:
 
 **Criterio:** el Reviewer se prende por default si mejora la tasa de tests
 ocultos sin más que duplicar los tokens.
+
+## Resultado del eval (2026-11-28)
+
+`openai/gpt-oss-120b` en Groq, una corrida por caso y modo. Detalle en
+[eval/review/RESULTS.md](../../eval/review/RESULTS.md).
+
+| | Sin Reviewer | Con Reviewer |
+|---|---|---|
+| Pasan los tests ocultos | 5/5 | 5/5 |
+| Tokens | 59.490 | 89.868 (+51 %) |
+| Tiempo | 275 s | 499 s (+81 %) |
+
+- `slugify` no corrió: se agotó la cuota diaria de Groq (200.000 tokens). El
+  eval es reanudable y lo retoma al día siguiente.
+- El Reviewer **aprobó las 5 veces**: el Developer ya cumplía todos los
+  requisitos, incluidos los casos borde.
+
+**Decisión: `REVIEW_ENABLED` queda apagado por default.** Con este modelo y
+estos casos, el Reviewer no cambia el resultado y cuesta la mitad más.
+
+**Lo que el eval no muestra:** que el Reviewer no sirva. Muestra que este
+conjunto es fácil para `gpt-oss-120b`. Para medir su valor hacen falta casos
+donde el Developer falle: tareas más largas, o un Developer más chico (por
+ejemplo `qwen2.5-coder:7b` local) revisado por uno más grande. Ese es el
+próximo eval.
