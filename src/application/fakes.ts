@@ -1,3 +1,4 @@
+import type { DateRange, StatusTransition } from '../domain/ticket-calendar.js';
 import type { AgentEvent } from '../domain/agent-runner.js';
 import type { LlmPort, LlmResponse } from '../domain/ports/llm.port.js';
 import { QueueUnavailableError, type QueuePort } from '../domain/ports/queue.port.js';
@@ -139,6 +140,19 @@ export class FakeTicketRepository implements TicketRepositoryPort {
 
   async list(status?: TicketStatus): Promise<Ticket[]> {
     return [...this.tickets.values()].filter((t) => !status || t.status === status);
+  }
+
+  async listActiveBetween(
+    range: DateRange,
+  ): Promise<Array<{ ticket: Ticket; transitions: StatusTransition[] }>> {
+    return [...this.tickets.values()]
+      .filter((t) => t.createdAt < range.to && t.updatedAt >= range.from)
+      .map((ticket) => ({
+        ticket,
+        transitions: this.history
+          .filter((h) => h.ticketId === ticket.id && h.type === 'status_changed')
+          .map((h) => ({ to: (h.payload as { to: TicketStatus }).to, at: new Date(h.at) })),
+      }));
   }
 
   /** Mismo contrato que Postgres: compare-and-set, null si no coincide. */

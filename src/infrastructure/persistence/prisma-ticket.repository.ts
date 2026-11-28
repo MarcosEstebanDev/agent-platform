@@ -1,3 +1,4 @@
+import type { DateRange, StatusTransition } from '../../domain/ticket-calendar.js';
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import type { AgentEvent } from '../../domain/agent-runner.js';
 import type {
@@ -31,6 +32,31 @@ export class PrismaTicketRepository implements TicketRepositoryPort {
 
   async findById(id: string): Promise<Ticket | null> {
     return this.prisma.ticket.findUnique({ where: { id } });
+  }
+
+  async listActiveBetween(
+    range: DateRange,
+  ): Promise<Array<{ ticket: Ticket; transitions: StatusTransition[] }>> {
+    // Un ticket cerrado en el rango tiene updatedAt >= el cierre >= from:
+    // con esto alcanza para no perder ninguno, sin leer la historia entera.
+    const tickets = await this.prisma.ticket.findMany({
+      where: { createdAt: { lt: range.to }, updatedAt: { gte: range.from } },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (tickets.length === 0) return [];
+    const events = await this.prisma.ticketEvent.findMany({
+      where: { ticketId: { in: tickets.map((t) => t.id) }, type: 'status_changed' },
+      select: { ticketId: true, payload: true, at: true },
+    });
+    const byTicket = new Map<string, StatusTransition[]>();
+    for (const e of events) {
+      const to = (e.payload as { to?: TicketStatus } | null)?.to;
+      if (!to) continue;
+      const list = byTicket.get(e.ticketId) ?? [];
+      list.push({ to, at: e.at });
+      byTicket.set(e.ticketId, list);
+    }
+    return tickets.map((ticket) => ({ ticket, transitions: byTicket.get(ticket.id) ?? [] }));
   }
 
   async list(status?: TicketStatus): Promise<Ticket[]> {

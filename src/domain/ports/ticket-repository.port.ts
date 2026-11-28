@@ -1,3 +1,4 @@
+import type { DateRange, StatusTransition } from '../ticket-calendar.js';
 import type { Ticket, TicketDelivery, TicketStatus } from '../ticket.js';
 import type { AgentEvent } from '../agent-runner.js';
 import type { TicketHistoryEvent } from '../ticket-history.js';
@@ -90,6 +91,15 @@ export interface TicketRepositoryPort {
   create(input: { title: string; task: string }): Promise<Ticket>;
   findById(id: string): Promise<Ticket | null>;
   list(status?: TicketStatus): Promise<Ticket[]>;
+
+  /**
+   * Los tickets con actividad en el rango (creados antes de `to` y tocados
+   * desde `from`), cada uno con sus cambios de estado. Es un superconjunto:
+   * qué cae en el calendario lo decide el dominio (`calendarEntries`).
+   */
+  listActiveBetween(range: DateRange): Promise<
+    Array<{ ticket: Ticket; transitions: StatusTransition[] }>
+  >;
 
   /**
    * Cambia el estado verificando que el ticket siga en `expectedFrom`.

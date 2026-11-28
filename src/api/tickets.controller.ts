@@ -13,9 +13,11 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import type { EnqueueTicketUseCase } from '../application/enqueue-ticket.use-case.js';
+import type { TicketCalendarUseCase } from '../application/ticket-calendar.use-case.js';
+import { parseRange } from '../domain/ticket-calendar.js';
 import type { TicketRepositoryPort } from '../domain/ports/ticket-repository.port.js';
 import type { TicketStatus } from '../domain/ticket.js';
-import { ENQUEUE_TICKET, TICKET_REPOSITORY } from './tokens.js';
+import { ENQUEUE_TICKET, TICKET_CALENDAR, TICKET_REPOSITORY } from './tokens.js';
 
 const STATUSES: readonly TicketStatus[] = [
   'BACKLOG',
@@ -34,6 +36,7 @@ export class TicketsController {
   constructor(
     @Inject(TICKET_REPOSITORY) private readonly tickets: TicketRepositoryPort,
     @Inject(ENQUEUE_TICKET) private readonly enqueueTicket: EnqueueTicketUseCase,
+    @Inject(TICKET_CALENDAR) private readonly calendar: TicketCalendarUseCase,
   ) {}
 
   @Post()
@@ -52,6 +55,17 @@ export class TicketsController {
       throw new BadRequestException(`status invalido. Validos: ${STATUSES.join(', ')}`);
     }
     return this.tickets.list(status as TicketStatus | undefined);
+  }
+
+  /**
+   * Lo creado o cerrado en `[from, to)`, para la vista de calendario.
+   * Va ANTES de `:id`: Nest resuelve en orden, y "calendar" no es un id.
+   */
+  @Get('calendar')
+  async listCalendar(@Query('from') from?: string, @Query('to') to?: string) {
+    const range = parseRange(from, to);
+    if ('error' in range) throw new BadRequestException(range.error);
+    return this.calendar.execute(range);
   }
 
   @Get(':id')

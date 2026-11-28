@@ -16,6 +16,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             agent<span>-platform</span>
           </a>
           <span className="tagline">workers LLM sobre sandboxes efimeros</span>
+          <nav className="topnav">
+            <a href="/">Tablero</a>
+            <a href="/calendar">Calendario</a>
+          </nav>
         </header>
         <main>{children}</main>
       </body>
