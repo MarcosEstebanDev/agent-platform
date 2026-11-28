@@ -58,3 +58,15 @@ un reintento por gates que moría por el LLM quedaba en `FAILED` mostrando
 - ⚠️ El criterio depende de un código de Groq. Otro proveedor que rechace
   tool calls con otro formato va a seguir siendo fatal hasta que su adapter
   lo traduzca: es responsabilidad del adapter, no del loop.
+
+## Adenda (2026-11-28)
+
+Groq con `gpt-oss-120b` también responde `400 code: "output_parse_failed"`
+cuando el modelo escribe prosa donde iba un tool call. Es el mismo caso
+(el modelo generó algo inválido, el request estaba bien) y se trata igual:
+vuelve al modelo como error de tool, ahora con lo que escribió
+(`failed_generation`, recortado) para que sepa qué corregir.
+
+En el mismo adapter, un `429` que pide esperar hasta 20 s
+(`retry-after` o el "try again in 8.25s" del cuerpo) se espera y se
+reintenta **una** vez antes de pasarle la posta al respaldo (ADR 0017).

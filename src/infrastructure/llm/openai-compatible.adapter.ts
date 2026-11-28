@@ -40,6 +40,15 @@ export interface OpenAiCompatibleConfig {
   baseUrl: string;
   apiKey: string;
   model: string;
+  /**
+   * Un 429 que pide esperar hasta esto se espera y se reintenta UNA vez antes
+   * de rendirse (y de pasarle la posta al respaldo). Default 20 s: el limite
+   * por minuto del free tier de Groq pide ~8 s, y caer a un modelo local por
+   * 8 s de espera es cambiar calidad por nada. 0 lo apaga.
+   */
+  maxRetryWaitMs?: number;
+  /** Para los tests: como se espera. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export class OpenAiCompatibleAdapter implements LlmPort {
@@ -114,50 +123,103 @@ export class OpenAiCompatibleAdapter implements LlmPort {
   }
 
   private async post(path: string, body: unknown): Promise<Response> {
-    let res: Response;
-    try {
-      res = await fetch(`${this.baseUrl}${path}`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${this.config.apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-      });
-    } catch (err) {
-      // Sin respuesta: proveedor caido o local apagado (Ollama sin levantar).
-      throw new LlmUnavailableError(`${this.baseUrl} no responde: ${String(err)}`);
+    const maxWait = this.config.maxRetryWaitMs ?? 20_000;
+    const sleep = this.config.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+
+    for (let attempt = 1; ; attempt++) {
+      let res: Response;
+      try {
+        res = await fetch(`${this.baseUrl}${path}`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${this.config.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(body),
+        });
+      } catch (err) {
+        // Sin respuesta: proveedor caido o local apagado (Ollama sin levantar).
+        throw new LlmUnavailableError(`${this.baseUrl} no responde: ${String(err)}`);
+      }
+
+      if (res.ok) return res;
+
+      const text = await res.text();
+      // Un 429 que dice cuanto esperar, si es poco, se espera una vez. Uno
+      // que pide minutos (cuota diaria) sigue de largo al respaldo.
+      if (res.status === 429 && attempt === 1) {
+        const wait = retryAfterMs(res.headers.get('retry-after'), text);
+        if (wait !== null && wait <= maxWait) {
+          await sleep(wait + 250);
+          continue;
+        }
+      }
+      throw this.failure(res.status, text);
     }
+  }
 
-    if (res.ok) return res;
-
-    const text = await res.text();
-    const rejected = toolCallRejection(res.status, text);
-    if (rejected) throw new LlmToolCallRejectedError(rejected);
-    const hint = errorHint(res.status, this.config.model);
-    const message = `${this.baseUrl} → ${res.status}${hint}\n${text}`;
-    if (isUnavailable(res.status)) throw new LlmUnavailableError(message, res.status);
-    throw new Error(message);
+  private failure(status: number, text: string): Error {
+    const rejected = toolCallRejection(status, text);
+    if (rejected) return new LlmToolCallRejectedError(rejected);
+    const hint = errorHint(status, this.config.model);
+    const message = `${this.baseUrl} → ${status}${hint}\n${text}`;
+    if (isUnavailable(status)) return new LlmUnavailableError(message, status);
+    return new Error(message);
   }
 }
 
 /**
- * Si el 400 es por un tool call mal generado, el motivo; si no, null.
- *
- * Groq (y otros que validan del lado del servidor) responden 400 con
- * `code: "tool_use_failed"` cuando el modelo emite JSON roto o llama a una
- * tool que no esta en `tools`. Cualquier otro 400 (request mal armado por
- * nosotros) sigue siendo un error de verdad.
+ * Codigos con que el proveedor dice "el MODELO genero algo invalido", no
+ * "tu request esta mal":
+ * - `tool_use_failed`: JSON roto o una tool que no esta en `tools`.
+ * - `output_parse_failed`: escribio prosa donde iba un tool call (Groq con
+ *   gpt-oss, verificacion del 2026-11-28).
+ */
+const MODEL_OUTPUT_CODES = new Set(['tool_use_failed', 'output_parse_failed']);
+
+/** Cuanto de lo que genero el modelo se le devuelve para que se corrija. */
+const MAX_FAILED_GENERATION_CHARS = 300;
+
+/**
+ * Si el 400 es por una salida mal generada por el modelo, el motivo; si no,
+ * null. El motivo vuelve al modelo como error de tool (ADR 0015) y la corrida
+ * sigue. Cualquier otro 400 (request mal armado por nosotros) sigue siendo un
+ * error de verdad.
  */
 export function toolCallRejection(status: number, body: string): string | null {
   if (status !== 400) return null;
   try {
-    const json = JSON.parse(body) as { error?: { code?: string; message?: string } };
-    if (json.error?.code !== 'tool_use_failed') return null;
-    return json.error.message ?? 'tool call invalido';
+    const json = JSON.parse(body) as {
+      error?: { code?: string; message?: string; failed_generation?: string };
+    };
+    const code = json.error?.code;
+    if (!code || !MODEL_OUTPUT_CODES.has(code)) return null;
+    const message = json.error?.message ?? 'tool call invalido';
+    if (code !== 'output_parse_failed') return message;
+    // Sin lo que escribio, el modelo no sabe que corregir.
+    const generated = (json.error?.failed_generation ?? '').trim();
+    const clip =
+      generated.length > MAX_FAILED_GENERATION_CHARS
+        ? `${generated.slice(0, MAX_FAILED_GENERATION_CHARS)}…`
+        : generated;
+    return (
+      'Tu respuesta no se pudo interpretar: para actuar llama a una tool, no lo describas en texto.' +
+      (clip ? ` Escribiste: "${clip}"` : '')
+    );
   } catch {
     return null;
   }
+}
+
+/**
+ * Cuanto pide esperar un 429, en ms: el header `retry-after` (segundos) o el
+ * "try again in 8.25s" del cuerpo de Groq. Null si no lo dice.
+ */
+export function retryAfterMs(header: string | null, body: string): number | null {
+  if (header && /^\d+(\.\d+)?$/.test(header.trim())) return Math.ceil(Number(header) * 1000);
+  const m = /try again in (?:(\d+)m)?(\d+(?:\.\d+)?)s/i.exec(body);
+  if (!m) return null;
+  return Math.ceil((Number(m[1] ?? 0) * 60 + Number(m[2])) * 1000);
 }
 
 /**
