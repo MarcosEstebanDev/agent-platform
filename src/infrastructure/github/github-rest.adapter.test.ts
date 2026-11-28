@@ -415,3 +415,65 @@ test('si el log no se puede bajar, el check queda sin resumen y el veredicto no 
   assert.equal(check!.conclusion, 'failure');
   assert.equal(check!.summary, undefined);
 });
+
+// ─── Snapshot del repo (spec 006) ───────────────────────────────────────────
+
+function binaryGitHub(respond: (path: string) => Response) {
+  const paths: string[] = [];
+  const fetchFn: typeof fetch = async (input) => {
+    const url = new URL(String(input));
+    paths.push(url.pathname);
+    return respond(url.pathname);
+  };
+  return { paths, adapter: new GitHubRestAdapter({ token: TOKEN, fetch: fetchFn }) };
+}
+
+test('baja el tarball de la ref pedida, entero y en binario', async () => {
+  const bytes = new Uint8Array([0x1f, 0x8b, 0, 1, 2, 255]);
+  const { paths, adapter } = binaryGitHub(() => new Response(bytes, { status: 200 }));
+
+  const snap = await adapter.fetchSnapshot('marcos/sandbox', 'feature/TICKET-1');
+
+  assert.deepEqual(paths, [`${R}/tarball/feature/TICKET-1`]);
+  assert.equal(snap.ref, 'feature/TICKET-1');
+  assert.deepEqual([...snap.archive], [...bytes], 'el byte nulo y el 255 sobreviven');
+});
+
+test('un snapshot que pasa el techo es too_large, aunque no declare el largo', async () => {
+  // Un stream sin content-length: el techo se tiene que aplicar leyendo.
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      for (let i = 0; i < 5; i++) c.enqueue(new Uint8Array(100));
+      c.close();
+    },
+  });
+  const { adapter } = binaryGitHub(() => new Response(stream, { status: 200 }));
+
+  await assert.rejects(
+    adapter.fetchSnapshot('marcos/sandbox', 'main', { maxBytes: 250 }),
+    (err: unknown) => err instanceof VcsError && err.kind === 'too_large',
+  );
+});
+
+test('si GitHub declara un largo mayor al techo, ni se lee el cuerpo', async () => {
+  const { adapter } = binaryGitHub(
+    () => new Response('x', { status: 200, headers: { 'content-length': '999999' } }),
+  );
+
+  await assert.rejects(
+    adapter.fetchSnapshot('marcos/sandbox', 'main', { maxBytes: 10 }),
+    (err: unknown) => err instanceof VcsError && err.kind === 'too_large',
+  );
+});
+
+test('una ref inexistente es not_found, y el token no aparece en el error', async () => {
+  const { adapter } = binaryGitHub(
+    () => new Response(JSON.stringify({ message: `Not Found ${TOKEN}` }), { status: 404 }),
+  );
+
+  await assert.rejects(adapter.fetchSnapshot('marcos/sandbox', 'nope'), (err: unknown) => {
+    assert.ok(err instanceof VcsError && err.kind === 'not_found');
+    assert.doesNotMatch(err.message, new RegExp(TOKEN));
+    return true;
+  });
+});

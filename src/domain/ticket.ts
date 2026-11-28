@@ -117,7 +117,14 @@ export type TicketDelivery = Pick<
  * reescribirlo apilaría el feedback de cada intento sobre el anterior, y el
  * task original se perdería.
  */
-export function composeTask(task: string, gateFeedback: string | null): string {
-  if (!gateFeedback) return task;
-  return `${task}\n\n---\n${gateFeedback}`;
+export function composeTask(
+  task: string,
+  gateFeedback: string | null,
+  /**
+   * Contexto del workspace (spec 006). Va en el medio: la tarea primero,
+   * porque es lo que se pide, y el feedback al final, porque es lo urgente.
+   */
+  workspace?: string,
+): string {
+  return [task, workspace, gateFeedback ?? undefined].filter(Boolean).join('\n\n---\n');
 }

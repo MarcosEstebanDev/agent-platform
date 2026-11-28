@@ -16,6 +16,18 @@ export interface CommitFile {
   content: string;
 }
 
+/**
+ * El repo en un punto dado, empaquetado para sembrar el sandbox (ADR 0018).
+ *
+ * Es un tar.gz y no una lista de archivos: una sola request trae todo,
+ * binarios incluidos, y el que lo abre es el sandbox, no el orquestador.
+ */
+export interface RepoSnapshot {
+  /** Rama o sha desde la que se bajo. */
+  ref: string;
+  archive: Uint8Array;
+}
+
 export interface PullRequestRef {
   number: number;
   url: string;
@@ -28,8 +40,14 @@ export interface PullRequestRef {
  * - `forbidden`: el token no tiene el permiso. Reintentar no lo arregla.
  * - `not_found`: el repo o la rama base no existen, o el token no los ve.
  * - `unavailable`: GitHub fallo o no respondio. Reintentable.
+ * - `too_large`: el snapshot pasa el techo. Reintentar no lo achica.
  */
-export type VcsErrorKind = 'branch_exists' | 'forbidden' | 'not_found' | 'unavailable';
+export type VcsErrorKind =
+  | 'branch_exists'
+  | 'forbidden'
+  | 'not_found'
+  | 'unavailable'
+  | 'too_large';
 
 export class VcsError extends Error {
   constructor(
@@ -49,6 +67,16 @@ export interface VcsPort {
    * diez minutos que el repo estaba mal escrito es la forma cara de enterarse.
    */
   checkAccess(repo: string): Promise<void>;
+
+  /**
+   * Baja el repo en `ref` para que el agente trabaje sobre el y no sobre un
+   * directorio vacio (spec 006).
+   *
+   * Corre del lado del orquestador, con sus credenciales: el sandbox recibe
+   * el archivo, nunca el token. Si pasa `maxBytes`, lanza
+   * `VcsError('too_large')` en vez de devolver medio repo.
+   */
+  fetchSnapshot(repo: string, ref: string, options?: { maxBytes?: number }): Promise<RepoSnapshot>;
 
   /**
    * Commitea los archivos en `branch`.

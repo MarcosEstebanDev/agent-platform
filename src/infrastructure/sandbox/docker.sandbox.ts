@@ -5,6 +5,7 @@ import type {
   ExecResult,
   ExportOptions,
   SandboxPort,
+  SeededWorkspace,
   SkippedFile,
   WorkspaceExport,
   WorkspaceFile,
@@ -24,6 +25,12 @@ export const RUN_LABEL = 'agent-platform.run';
 const DEFAULT_EXCLUDE = ['node_modules', '.git', 'dist', '.next'];
 
 const run = promisify(execFile);
+
+/**
+ * Linea de base de la siembra: un hash por archivo. Vive FUERA de /workspace
+ * para que no viaje en el export ni aparezca en el arbol del agente.
+ */
+export const SEED_MANIFEST = '/tmp/.seed-manifest';
 
 export interface DockerSandboxOptions {
   image?: string;
@@ -57,6 +64,8 @@ export interface DockerSandboxOptions {
  */
 export class DockerSandbox implements SandboxPort {
   private containerId: string | null = null;
+  /** Desde que se siembra, el export filtra contra la linea de base. */
+  private seeded = false;
   private readonly opts: Omit<Required<DockerSandboxOptions>, 'runId'> & {
     runId?: string;
   };
@@ -135,25 +144,42 @@ export class DockerSandbox implements SandboxPort {
   /** El contenido va por stdin, no como argumento: sin límite de tamaño
    *  y sin problemas de escapeo. */
   async writeFile(path: string, content: string): Promise<void> {
-    const id = this.requireContainer();
     const dir = path.replace(/\/[^/]*$/, '') || '/';
+    const r = await this.pipe(`mkdir -p "${dir}" && cat > "${path}"`, Buffer.from(content, 'utf8'));
+    if (r.code !== 0) throw new Error(`write_file falló (exit ${r.code}): ${r.stderr}`);
+  }
 
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn('docker', [
-        'exec', '-i', id,
-        'bash', '-c', `mkdir -p "${dir}" && cat > "${path}"`,
-      ]);
+  /**
+   * Siembra el workspace con el tar.gz del repo (ADR 0018).
+   *
+   * El archivo entra por stdin, igual que writeFile: ni credenciales ni red
+   * dentro del container. GitHub envuelve todo en un directorio
+   * `owner-repo-sha/`, de ahi el --strip-components=1.
+   */
+  async seedWorkspace(archive: Uint8Array): Promise<SeededWorkspace> {
+    const r = await this.pipe(buildSeedScript(), Buffer.from(archive));
+    if (r.code !== 0) {
+      throw new Error(`No se pudo sembrar el workspace (exit ${r.code}): ${r.stderr.trim()}`);
+    }
+    this.seeded = true;
+    return { files: parseSeedOutput(r.stdout) };
+  }
 
+  /** Corre un script en el container dandole `input` por stdin. */
+  private pipe(
+    script: string,
+    input: Buffer,
+  ): Promise<{ code: number; stdout: string; stderr: string }> {
+    const id = this.requireContainer();
+    return new Promise((resolve, reject) => {
+      const child = spawn('docker', ['exec', '-i', '-w', '/workspace', id, 'bash', '-c', script]);
+      let stdout = '';
       let stderr = '';
+      child.stdout.on('data', (chunk) => (stdout += chunk));
       child.stderr.on('data', (chunk) => (stderr += chunk));
       child.on('error', reject);
-      child.on('close', (code) =>
-        code === 0
-          ? resolve()
-          : reject(new Error(`write_file falló (exit ${code}): ${stderr}`)),
-      );
-
-      child.stdin.end(content, 'utf8');
+      child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
+      child.stdin.end(input);
     });
   }
 
@@ -181,7 +207,9 @@ export class DockerSandbox implements SandboxPort {
    * `maxBuffer` de execFile antes de que nadie pudiera descartarlos.
    */
   async exportFiles(options: ExportOptions = {}): Promise<WorkspaceExport> {
-    const result = await this.exec(buildExportScript(options));
+    const result = await this.exec(
+      buildExportScript(options, '/workspace', this.seeded ? SEED_MANIFEST : undefined),
+    );
     if (result.exitCode !== 0) {
       throw new Error(`No se pudo exportar el workspace: ${result.stderr}`);
     }
@@ -225,23 +253,25 @@ export class DockerSandbox implements SandboxPort {
  *
  * Se exporta para poder verificarlo contra un bash real, sin Docker.
  */
-export function buildExportScript(options: ExportOptions = {}, root = '/workspace'): string {
+export function buildExportScript(
+  options: ExportOptions = {},
+  root = '/workspace',
+  /**
+   * Linea de base de la siembra. Si esta, lo que no cambio se saltea ANTES
+   * de contar presupuesto: un repo mediano no puede comerse el techo de bytes
+   * con archivos que el agente ni toco (ADR 0018).
+   */
+  manifest?: string,
+): string {
   const maxFileBytes = options.maxFileBytes ?? 512 * 1024;
   const maxTotalBytes = options.maxTotalBytes ?? 4 * 1024 * 1024;
-  const exclude = options.exclude ?? DEFAULT_EXCLUDE;
+  const pruned = pruneArgs(options.exclude ?? DEFAULT_EXCLUDE);
 
-  // Se poda por NOMBRE de directorio, no por ruta: `-path './node_modules/*'`
-  // solo alcanzaria al de la raiz y dejaria entrar los anidados, que es
-  // exactamente donde vive el peso.
-  //
-  // Los patrones vienen de configuracion y no del agente, pero igual se
-  // sanean: cualquier cosa fuera de este alfabeto podria cerrar la comilla y
-  // seguir escribiendo shell.
-  const pruned = exclude
-    .map((name) => name.replace(/[^A-Za-z0-9._-]/g, ''))
-    .filter(Boolean)
-    .map((name) => `-name '${name}' -prune -o`)
-    .join(' ');
+  // `[ -f ]` y no `[ -s ]`: un repo sin archivos deja un manifest vacio, y
+  // ahi todo lo que haya es nuevo.
+  const unchanged = manifest
+    ? `if [ -f '${manifest}' ] && grep -qxF "$(sha1sum < "$f" | cut -d' ' -f1) $p64" '${manifest}'; then continue; fi`
+    : '';
 
   return `
     cd ${root} 2>/dev/null || exit 0
@@ -249,6 +279,7 @@ export function buildExportScript(options: ExportOptions = {}, root = '/workspac
     find . ${pruned} -type f -print0 2>/dev/null | while IFS= read -r -d '' f; do
       sz=$(stat -c%s "$f" 2>/dev/null || echo 0)
       p64=$(printf %s "\${f#./}" | base64 -w0)
+      ${unchanged}
       if [ "$sz" -gt ${maxFileBytes} ]; then
         echo "$p64 $sz too_large"
       elif [ $((total + sz)) -gt ${maxTotalBytes} ]; then
@@ -259,6 +290,63 @@ export function buildExportScript(options: ExportOptions = {}, root = '/workspac
       fi
     done
   `;
+}
+
+/**
+ * Se poda por NOMBRE de directorio, no por ruta: `-path './node_modules/*'`
+ * solo alcanzaria al de la raiz y dejaria entrar los anidados, que es
+ * exactamente donde vive el peso.
+ *
+ * Los patrones vienen de configuracion y no del agente, pero igual se
+ * sanean: cualquier cosa fuera de este alfabeto podria cerrar la comilla y
+ * seguir escribiendo shell.
+ */
+function pruneArgs(exclude: string[]): string {
+  return exclude
+    .map((name) => name.replace(/[^A-Za-z0-9._-]/g, ''))
+    .filter(Boolean)
+    .map((name) => `-name '${name}' -prune -o`)
+    .join(' ');
+}
+
+/**
+ * El script de siembra: abre el tar.gz que llega por stdin, registra la linea
+ * de base y lista lo sembrado (una ruta en base64 por linea, por lo mismo que
+ * el export).
+ *
+ * El manifest guarda `<sha1> <ruta-b64>` y no la salida cruda de sha1sum: esa
+ * escapa las rutas raras con barras invertidas, y comparar dos escapeos
+ * distintos es la clase de bug que el base64 ya elimino del export.
+ *
+ * Se exporta para verificarlo contra un bash real, sin Docker.
+ */
+export function buildSeedScript(
+  root = '/workspace',
+  manifest = SEED_MANIFEST,
+  exclude: string[] = DEFAULT_EXCLUDE,
+): string {
+  return `
+    set -e
+    mkdir -p ${root}
+    tar -xzf - --strip-components=1 -C ${root}
+    cd ${root}
+    : > '${manifest}'
+    find . ${pruneArgs(exclude)} -type f -print0 | while IFS= read -r -d '' f; do
+      p64=$(printf %s "\${f#./}" | base64 -w0)
+      echo "$(sha1sum < "$f" | cut -d' ' -f1) $p64" >> '${manifest}'
+      echo "$p64"
+    done
+  `;
+}
+
+/** Las rutas sembradas, ordenadas. Pura, como parseExportOutput. */
+export function parseSeedOutput(stdout: string): string[] {
+  return stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((p64) => Buffer.from(p64, 'base64').toString('utf8'))
+    .sort((a, b) => a.localeCompare(b));
 }
 
 /**

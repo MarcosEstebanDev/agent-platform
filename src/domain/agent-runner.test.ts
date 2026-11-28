@@ -10,6 +10,7 @@ import {
 import type {
   ExecResult,
   SandboxPort,
+  SeededWorkspace,
   WorkspaceExport,
 } from './ports/sandbox.port.js';
 
@@ -28,13 +29,19 @@ class ScriptedLlm implements LlmPort {
 }
 
 class NoopSandbox implements SandboxPort {
+  readonly writes: string[] = [];
   async start(): Promise<void> {}
   async exec(): Promise<ExecResult> {
     return { stdout: 'ok', stderr: '', exitCode: 0 };
   }
-  async writeFile(): Promise<void> {}
+  async writeFile(path: string): Promise<void> {
+    this.writes.push(path);
+  }
   async readFile(): Promise<string> {
     return '';
+  }
+  async seedWorkspace(): Promise<SeededWorkspace> {
+    return { files: [] };
   }
   async exportFiles(): Promise<WorkspaceExport> {
     return { files: [], skipped: [], totalBytes: 0, truncated: false };
@@ -206,4 +213,86 @@ test('cualquier otro error del proveedor sigue siendo fatal', async () => {
   const llm = new FlakyLlm([new Error('502 Bad Gateway')]);
 
   await assert.rejects(new AgentRunner(llm, new NoopSandbox()).run('tarea', () => {}), /502/);
+});
+
+// ─── Barandilla de write_file (spec 006) ────────────────────────────────────
+
+function call(name: string, args: Record<string, unknown>): LlmResponse {
+  return {
+    text: null,
+    toolCalls: [{ id: `c-${name}`, name, arguments: args }],
+    stopReason: 'tool_calls',
+    usage: { input: 10, output: 5 },
+  };
+}
+
+function lastToolMessage(transcript: LlmMessage[]): string {
+  return transcript.filter((m) => m.role === 'tool').at(-1)?.content ?? '';
+}
+
+test('frena write_file sobre un archivo del repo que el agente no leyo', async () => {
+  const sandbox = new NoopSandbox();
+  const { events, onEvent } = collect();
+
+  const result = await new AgentRunner(
+    new ScriptedLlm([call('write_file', { path: '/workspace/package.json', content: '{}' }), done()]),
+    sandbox,
+  ).run('tarea', onEvent, { seededFiles: ['package.json'] });
+
+  assert.deepEqual(sandbox.writes, [], 'no se escribio nada');
+  assert.match(lastToolMessage(result.transcript), /ya existe en el repo y no lo leiste/);
+  assert.ok(events.some((e) => e.type === 'write_blocked' && e.path === 'package.json'));
+  assert.equal(result.reason, 'completed', 'el freno no mata la corrida');
+});
+
+test('despues de leerlo, el agente puede reescribir el archivo', async () => {
+  const sandbox = new NoopSandbox();
+  const { onEvent } = collect();
+
+  await new AgentRunner(
+    new ScriptedLlm([
+      call('read_file', { path: 'package.json' }),
+      call('write_file', { path: '/workspace/package.json', content: '{}' }),
+      done(),
+    ]),
+    sandbox,
+  ).run('tarea', onEvent, { seededFiles: ['package.json'] });
+
+  assert.deepEqual(sandbox.writes, ['/workspace/package.json']);
+});
+
+test('reconoce el mismo archivo escrito con ./ o con ruta absoluta', async () => {
+  const sandbox = new NoopSandbox();
+  const { onEvent } = collect();
+
+  await new AgentRunner(
+    new ScriptedLlm([call('write_file', { path: './src/../package.json', content: '{}' }), done()]),
+    sandbox,
+  ).run('tarea', onEvent, { seededFiles: ['package.json'] });
+
+  assert.deepEqual(sandbox.writes, [], 'la ruta rara no saltea la barandilla');
+});
+
+test('los archivos nuevos se escriben sin leer nada', async () => {
+  const sandbox = new NoopSandbox();
+  const { onEvent } = collect();
+
+  await new AgentRunner(
+    new ScriptedLlm([call('write_file', { path: '/workspace/src/nuevo.js', content: 'x' }), done()]),
+    sandbox,
+  ).run('tarea', onEvent, { seededFiles: ['package.json'] });
+
+  assert.deepEqual(sandbox.writes, ['/workspace/src/nuevo.js']);
+});
+
+test('sin siembra no hay barandilla: es el comportamiento de antes', async () => {
+  const sandbox = new NoopSandbox();
+  const { onEvent } = collect();
+
+  await new AgentRunner(
+    new ScriptedLlm([call('write_file', { path: '/workspace/package.json', content: '{}' }), done()]),
+    sandbox,
+  ).run('tarea', onEvent);
+
+  assert.deepEqual(sandbox.writes, ['/workspace/package.json']);
 });

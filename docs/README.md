@@ -27,6 +27,11 @@ Una spec puede describir algo que todavía no existe; un ADR nunca.
 | [0011](adr/0011-identidad-del-container.md) | El container lleva el id de su corrida | Aceptada |
 | [0012](adr/0012-pull-requests-por-la-api-rest.md) | Los PRs se arman con la API REST de GitHub, sin clonar | Aceptada |
 | [0013](adr/0013-el-veredicto-de-los-gates-vive-en-el-dominio.md) | El veredicto de los gates vive en el dominio | Aceptada |
+| [0014](adr/0014-gates-por-actions-con-un-pat.md) | Con un PAT, los gates se leen de GitHub Actions | Aceptada |
+| [0015](adr/0015-tool-calls-rechazados-no-son-fatales.md) | Un tool call rechazado no mata la corrida | Aceptada |
+| [0016](adr/0016-historia-del-ticket.md) | La historia del ticket es append-only | Aceptada |
+| [0017](adr/0017-respaldo-local-del-llm.md) | Un LLM local de respaldo | Aceptada |
+| [0018](adr/0018-el-sandbox-se-siembra-con-el-repo.md) | El sandbox se siembra con el repo y el export es un diff | Aceptada |
 
 ## Comportamiento (Spec)
 
@@ -34,9 +39,10 @@ Una spec puede describir algo que todavía no existe; un ADR nunca.
 |---|---|---|---|
 | [001](specs/001-ciclo-de-vida-del-ticket.md) | Ciclo de vida del ticket | 1 | Implementada |
 | [002](specs/002-ejecucion-asincrona.md) | Ejecución asíncrona y recuperación | 1b | Implementada |
-| [003](specs/003-pull-requests.md) | Ramas y pull requests | 2 | Implementada · falta verificación real |
-| [004](specs/004-gates-de-calidad.md) | Gates de calidad | 3 | Implementada · falta verificación real |
+| [003](specs/003-pull-requests.md) | Ramas y pull requests | 2 | Implementada y verificada |
+| [004](specs/004-gates-de-calidad.md) | Gates de calidad | 3 | Implementada y verificada |
 | [005](specs/005-despliegue.md) | Despliegue | 6 | Especificada |
+| [006](specs/006-el-agente-ve-el-repo.md) | El agente ve el repo | 3b | Implementada |
 
 ## Cómo leer esto
 

@@ -253,6 +253,7 @@ test('el arranque del sandbox descuenta del presupuesto de tiempo', async () => 
   class SandboxLento extends FakeSandbox {
     override async start(): Promise<void> {
       await new Promise((resolve) => setTimeout(resolve, 120));
+      await super.start();
     }
   }
   const lentos = new FakeSandboxFactory();
@@ -570,4 +571,73 @@ test('cortar por presupuesto deja el presupuesto como motivo', async () => {
   await useCase.execute('T-1');
 
   assert.equal((await tickets.findById('T-1'))?.statusReason, 'presupuesto agotado: tokens');
+});
+
+// ─── El agente ve el repo (spec 006) ────────────────────────────────────────
+
+test('siembra el sandbox con el repo desde la base antes de arrancar al agente', async () => {
+  const { tickets, vcs, sandboxes, useCase } = build([textResponse('listo')], (s) => {
+    s.seededFiles = ['package.json', 'src/sum.js'];
+  });
+  tickets.seed('BACKLOG');
+
+  await useCase.execute('T-1');
+
+  assert.deepEqual(vcs.snapshots, ['main']);
+  assert.equal(sandboxes.created[0]!.seeds.length, 1);
+  const seeded = tickets.events.find((e) => e.event.type === 'workspace_seeded');
+  assert.deepEqual(seeded?.event, { type: 'workspace_seeded', ref: 'main', files: 2 });
+  assert.equal(tickets.events[0]?.event.type, 'workspace_seeded', 'es lo primero de la traza');
+});
+
+test('el task le muestra al agente el arbol del repo', async () => {
+  const seen: string[] = [];
+  const tickets = new FakeTicketRepository();
+  const llm: LlmPort = {
+    modelName: 'spy',
+    async complete(messages) {
+      seen.push(JSON.stringify(messages));
+      return textResponse('listo');
+    },
+  };
+  tickets.seed('BACKLOG');
+
+  await new RunTicketUseCase(
+    tickets,
+    llm,
+    new FakeSandboxFactory((s) => (s.seededFiles = ['package.json'])),
+    deliveryFor(tickets),
+  ).execute('T-1');
+
+  assert.match(seen[0] ?? '', /marcos\/sandbox en main/);
+  assert.match(seen[0] ?? '', /- package\.json/);
+});
+
+test('en el reintento por gates se siembra desde la rama del ticket', async () => {
+  const { tickets, vcs, useCase } = build([textResponse('listo'), textResponse('listo')]);
+  tickets.seed('BACKLOG');
+  await useCase.execute('T-1');
+
+  await tickets.transition('T-1', 'PR_OPEN', 'CHECKS_RUNNING');
+  await tickets.transition('T-1', 'CHECKS_RUNNING', 'CHANGES_REQUESTED');
+  await tickets.transition('T-1', 'CHANGES_REQUESTED', 'ASSIGNED');
+  await useCase.execute('T-1');
+
+  assert.deepEqual(vcs.snapshots, ['main', 'feature/TICKET-T-1']);
+});
+
+test('si no se puede bajar el repo, la corrida falla sin llamar al LLM', async () => {
+  const { tickets, vcs, llm, sandboxes, useCase } = build([textResponse('listo')]);
+  vcs.failSnapshot = new VcsError('too_large', 'pesa mas de 20 MB');
+  tickets.seed('BACKLOG');
+
+  const result = await useCase.execute('T-1');
+
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.ticket.status, 'FAILED');
+  assert.equal(llm.calls, 0, 'trabajar sobre un workspace vacio es el bug');
+  const failed = await tickets.findById('T-1');
+  assert.match(failed?.statusReason ?? '', /run_error: No se pudo bajar el repo en main/);
+  assert.equal(sandboxes.created[0]!.stopped, 1, 'el sandbox se destruye igual');
 });
