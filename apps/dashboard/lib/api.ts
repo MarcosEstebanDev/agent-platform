@@ -84,6 +84,8 @@ export interface AgentEventRecord {
     | 'tool_call_rejected'
     | 'write_blocked'
     | 'workspace_seeded'
+    | 'phase'
+    | 'review'
     | 'dependencies_installed'
     | 'artifact'
     | 'done';

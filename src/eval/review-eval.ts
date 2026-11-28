@@ -1,0 +1,232 @@
+/**
+ * Eval de la fase 4a (spec 008): ¿el Reviewer mejora lo que llega a CI?
+ *
+ * Cada caso de eval/review/cases corre dos veces sobre el repo destino real,
+ * con y sin Reviewer, usando el MISMO ciclo que la plataforma
+ * (developWithReview). Despues se copian los tests de aceptacion ocultos
+ * —que el agente nunca vio— y se corren en el mismo sandbox.
+ *
+ * Sin PRs ni tickets: no ensucia el repo destino ni la base.
+ *
+ * Reanudable: cada corrida deja su JSON en eval/review/results/. Volver a
+ * correr saltea las que ya estan (el free tier de Groq tiene cuota diaria).
+ *
+ *   npm run eval:review                 todo
+ *   npm run eval:review -- divide clamp solo esos casos
+ */
+import { mkdirSync, readdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { developWithReview } from '../application/develop-with-review.js';
+import type { AgentEvent } from '../domain/agent-runner.js';
+import { LlmUnavailableError, type LlmPort } from '../domain/ports/llm.port.js';
+import { composeTask } from '../domain/ticket.js';
+import { describeWorkspace } from '../domain/workspace.js';
+import { OpenAiCompatibleAdapter } from '../infrastructure/llm/openai-compatible.adapter.js';
+import { GitHubRestAdapter } from '../infrastructure/github/github-rest.adapter.js';
+import { DockerSandbox } from '../infrastructure/sandbox/docker.sandbox.js';
+
+const ROOT = join(import.meta.dirname, '../../eval/review');
+const CASES = join(ROOT, 'cases');
+const RESULTS = join(ROOT, 'results');
+
+type Mode = 'sin-reviewer' | 'con-reviewer';
+
+interface RunResult {
+  case: string;
+  mode: Mode;
+  model: string;
+  hiddenPassed: boolean;
+  hiddenSummary: string;
+  outcome: string;
+  reviewRounds: number;
+  verdicts: string[];
+  tokens: number;
+  seconds: number;
+  error?: string;
+  /** La cola de la salida de los tests ocultos: el por que de un ❌. */
+  hiddenOutput?: string;
+  /** Lo ultimo que escribio cada rol: el por que de un "sin veredicto". */
+  lastTexts?: string[];
+  at: string;
+}
+
+function env(name: string): string {
+  const v = process.env[name];
+  if (!v) throw new Error(`Falta ${name} en el entorno`);
+  return v;
+}
+
+async function runCase(name: string, mode: Mode, archive: Uint8Array, ref: string, repo: string): Promise<RunResult> {
+  const task = readFileSync(join(CASES, name, 'task.md'), 'utf8').trim();
+  const hidden = readFileSync(join(CASES, name, 'hidden.test.mjs'), 'utf8');
+  // Solo el primario, sin respaldo: si Groq cae y contesta un modelo local,
+  // la comparacion deja de ser entre las dos configuraciones.
+  const llm = patient(
+    new OpenAiCompatibleAdapter({
+      baseUrl: env('LLM_BASE_URL'),
+      apiKey: env('LLM_API_KEY'),
+      model: process.env.LLM_MODEL ?? 'openai/gpt-oss-120b',
+      maxRetryWaitMs: 60_000,
+    }),
+  );
+  const sandbox = new DockerSandbox({ install: 'lockfile' });
+  const startedAt = Date.now();
+  const verdicts: string[] = [];
+  const texts: string[] = [];
+  const persist = async (e: AgentEvent) => {
+    if (e.type === 'text') texts.push(e.text.slice(0, 400));
+    if (e.type === 'review') verdicts.push(e.missing ? 'sin-veredicto' : e.verdict);
+    if (e.type === 'phase' || e.type === 'review' || e.type === 'done') {
+      console.log(`    ${e.type}${'role' in e ? ` ${e.role}#${e.round}` : ''}${'verdict' in e ? ` ${e.verdict}` : ''}${'reason' in e ? ` ${e.reason}` : ''}`);
+    }
+  };
+
+  const base = { case: name, mode, model: llm.modelName, at: new Date().toISOString() };
+  try {
+    await sandbox.start();
+    const seeded = await sandbox.seedWorkspace(archive);
+    const deps = await sandbox.installDependencies();
+    const workspace = describeWorkspace({
+      repo,
+      ref,
+      files: seeded.files,
+      dependencies: { status: deps.status, offline: deps.offline },
+    });
+    const out = await developWithReview({
+      llm,
+      sandbox,
+      budget: {},
+      startedAt,
+      review: { enabled: mode === 'con-reviewer', maxRounds: 2 },
+      task: composeTask(task, null, workspace),
+      ticketTask: task,
+      seededFiles: seeded.files,
+      exportOptions: {},
+      persist,
+    });
+
+    // Recien ahora, con el agente terminado: los tests ocultos.
+    await sandbox.writeFile('/workspace/.eval-hidden/hidden.test.mjs', hidden);
+    // El archivo explicito: con Node 22, `node --test <carpeta>` no entra a
+    // la carpeta y el eval daba ❌ sin haber corrido un solo test.
+    const r = await sandbox.exec('node --test .eval-hidden/hidden.test.mjs 2>&1');
+    const pass = /# pass (\d+)/.exec(r.stdout)?.[1] ?? /ℹ pass (\d+)/.exec(r.stdout)?.[1] ?? '?';
+    const total = /# tests (\d+)/.exec(r.stdout)?.[1] ?? /ℹ tests (\d+)/.exec(r.stdout)?.[1] ?? '?';
+    return {
+      ...base,
+      hiddenPassed: r.exitCode === 0,
+      hiddenSummary: `${pass}/${total}`,
+      outcome: out.result.reason,
+      reviewRounds: out.reviewRounds,
+      verdicts,
+      tokens: out.totals.input + out.totals.output,
+      seconds: Math.round((Date.now() - startedAt) / 1000),
+      hiddenOutput: r.stdout.slice(-2000),
+      lastTexts: texts.slice(-3),
+    };
+  } catch (err) {
+    return {
+      ...base,
+      hiddenPassed: false,
+      hiddenSummary: '-',
+      outcome: 'error',
+      reviewRounds: 0,
+      verdicts,
+      tokens: 0,
+      seconds: Math.round((Date.now() - startedAt) / 1000),
+      error: err instanceof Error ? err.message.slice(0, 300) : String(err),
+    };
+  } finally {
+    await sandbox.stop();
+  }
+}
+
+/**
+ * El eval encadena corridas pesadas contra el free tier (8.000 tokens por
+ * minuto): un 429 no puede tirar una corrida a la basura. Hasta 6 reintentos
+ * de 30 s. Solo para el eval: en la plataforma, el 429 sigue yendo al
+ * respaldo (ADR 0017).
+ */
+function patient(llm: LlmPort): LlmPort {
+  return {
+    modelName: llm.modelName,
+    async complete(input) {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await llm.complete(input);
+        } catch (err) {
+          if (!(err instanceof LlmUnavailableError) || attempt > 6) throw err;
+          console.log(`    (429/no disponible, espero 30 s · intento ${attempt})`);
+          await new Promise((r) => setTimeout(r, 30_000));
+        }
+      }
+    },
+  };
+}
+
+function report(results: RunResult[]): string {
+  const modes: Mode[] = ['sin-reviewer', 'con-reviewer'];
+  const lines = [
+    '# Eval del Reviewer (spec 008)',
+    '',
+    `Generado ${new Date().toISOString()} · modelo ${results[0]?.model ?? '?'} · una corrida por caso y modo.`,
+    '',
+    '| Caso | Sin Reviewer | Con Reviewer | Veredictos | Tokens (sin → con) |',
+    '|---|---|---|---|---|',
+  ];
+  const cases = [...new Set(results.map((r) => r.case))].sort();
+  for (const c of cases) {
+    const [off, on] = modes.map((m) => results.find((r) => r.case === c && r.mode === m));
+    const cell = (r?: RunResult) =>
+      !r ? '—' : r.error ? `💥 ${r.error.slice(0, 40)}` : `${r.hiddenPassed ? '✅' : '❌'} ${r.hiddenSummary}`;
+    lines.push(
+      `| ${c} | ${cell(off)} | ${cell(on)} | ${on?.verdicts.join(' → ') || '—'} | ${off?.tokens ?? '—'} → ${on?.tokens ?? '—'} |`,
+    );
+  }
+  for (const m of modes) {
+    const rs = results.filter((r) => r.mode === m && !r.error);
+    const ok = rs.filter((r) => r.hiddenPassed).length;
+    const tokens = rs.reduce((s, r) => s + r.tokens, 0);
+    const secs = rs.reduce((s, r) => s + r.seconds, 0);
+    lines.push('', `**${m}:** ${ok}/${rs.length} pasan los tests ocultos · ${tokens} tokens · ${secs} s`);
+  }
+  return lines.join('\n') + '\n';
+}
+
+async function main() {
+  mkdirSync(RESULTS, { recursive: true });
+  const only = process.argv.slice(2);
+  const cases = readdirSync(CASES).filter((c) => only.length === 0 || only.includes(c)).sort();
+  const repo = env('GITHUB_REPO');
+  const ref = process.env.GITHUB_BASE_BRANCH ?? 'main';
+  const snapshot = await new GitHubRestAdapter({ token: env('GITHUB_TOKEN') }).fetchSnapshot(repo, ref);
+  console.log(`Repo ${repo}@${snapshot.sha.slice(0, 7)} · ${cases.length} caso(s)`);
+
+  for (const c of cases) {
+    for (const mode of ['sin-reviewer', 'con-reviewer'] as Mode[]) {
+      const file = join(RESULTS, `${c}.${mode}.json`);
+      if (existsSync(file)) {
+        const prev = JSON.parse(readFileSync(file, 'utf8')) as RunResult;
+        if (!prev.error) {
+          console.log(`  ${c} / ${mode}: ya corrido (${prev.hiddenPassed ? 'pasa' : 'no pasa'})`);
+          continue;
+        }
+      }
+      console.log(`  ${c} / ${mode}...`);
+      const r = await runCase(c, mode, snapshot.archive, snapshot.sha, repo);
+      writeFileSync(file, JSON.stringify(r, null, 2));
+      console.log(
+        `  → ${r.error ? `error: ${r.error}` : `${r.hiddenPassed ? 'PASA' : 'NO PASA'} ${r.hiddenSummary}`} · ${r.tokens} tokens · ${r.seconds} s`,
+      );
+    }
+  }
+
+  const all = readdirSync(RESULTS)
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => JSON.parse(readFileSync(join(RESULTS, f), 'utf8')) as RunResult);
+  const md = report(all);
+  writeFileSync(join(ROOT, 'RESULTS.md'), md);
+  console.log(`\n${md}`);
+}
+
+await main();

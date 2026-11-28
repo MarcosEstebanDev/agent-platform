@@ -66,7 +66,9 @@ function scenario() {
   const dir = mkdtempSync(join(tmpdir(), 'seed-'));
   const root = posix(dir);
   const workspace = `${root}/workspace`;
-  const out = parseSeedOutput(bashBytes(buildSeedScript(workspace), githubTarball(root)));
+  const out = parseSeedOutput(
+    bashBytes(buildSeedScript(workspace, undefined, `${root}/original`), githubTarball(root)),
+  );
   // La linea de base vuelve al export por stdin, como hace el adapter.
   const exportWith = (options = {}) =>
     parseExportOutput(bash(buildExportScript(options, workspace, out.time), out.manifest));
@@ -219,7 +221,8 @@ test('la siembra no escribe nada fuera del workspace', { skip: !hasBash }, () =>
     // Antes el manifest vivia en /tmp, al alcance de un `rm -rf /tmp/*` del
     // agente. Ahora vuelve por stdout y lo guarda el orquestador.
     const afuera = bash(`ls -A '${posix(s.dir)}'`).split('\n').filter(Boolean).sort();
-    assert.deepEqual(afuera, ['src', 'workspace']);
+    // `original` es la copia para el diff del Reviewer (ADR 0022).
+    assert.deepEqual(afuera, ['original', 'src', 'workspace']);
     const records = s.manifest.toString('utf8').split(String.fromCharCode(0)).filter(Boolean);
     assert.equal(records.length, 3);
     for (const r of records) assert.match(r, /^[0-9a-f]{40}[-x] \S/);
@@ -254,4 +257,21 @@ test('un cambio no se esconde volviendo atras la fecha del archivo', { skip: !ha
 test('la hora de la siembra no puede inyectar shell', () => {
   const script = buildExportScript({}, '/workspace', "1'; rm -rf / #");
   assert.doesNotMatch(script, /rm -rf/);
+});
+
+test('la copia original queda intacta aunque el agente cambie el workspace', { skip: !hasBash }, () => {
+  const s = scenario();
+  try {
+    bash(`printf 'cambiado' > '${s.workspace}/src/sum.js'`);
+    const original = bash(`cat '${posix(s.dir)}/original/src/sum.js'`);
+    assert.match(original, /a \+ b/);
+    // Y el diff que ve el Reviewer muestra el cambio.
+    const diff = spawnSync('bash', ['-c', `diff -uN '${posix(s.dir)}/original/src/sum.js' '${s.workspace}/src/sum.js'`], {
+      encoding: 'utf8',
+    });
+    assert.equal(diff.status, 1);
+    assert.match(diff.stdout, /^\+cambiado/m);
+  } finally {
+    s.cleanup();
+  }
 });

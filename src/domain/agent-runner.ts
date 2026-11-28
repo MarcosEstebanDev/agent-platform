@@ -6,6 +6,8 @@ import {
   type LlmToolDefinition,
 } from './ports/llm.port.js';
 import type { SandboxPort } from './ports/sandbox.port.js';
+import type { ReviewComment, ReviewVerdict } from './review.js';
+import { DEVELOPER, SEED_ORIGINAL, type AgentRole, type RoleName } from './roles.js';
 import { workspaceRelative } from './workspace.js';
 
 /**
@@ -33,6 +35,17 @@ export type AgentEvent =
    * rescate cierra.
    */
   | { type: 'workspace_seeded'; ref: string; files: number }
+  /** Empieza un rol (ADR 0022): la consola y el PR separan dev de review. */
+  | { type: 'phase'; role: RoleName; round: number }
+  /** El veredicto del Reviewer en una ronda. */
+  | {
+      type: 'review';
+      round: number;
+      verdict: ReviewVerdict;
+      summary: string;
+      comments: ReviewComment[];
+      missing?: boolean;
+    }
   /** Dependencias del repo, instaladas con red antes del agente (ADR 0020). */
   | {
       type: 'dependencies_installed';
@@ -96,6 +109,8 @@ export interface AgentRunContext {
    * Sobre estos, write_file exige haberlos leido antes.
    */
   seededFiles?: readonly string[];
+  /** Qué rol corre. Default: el Developer de siempre. */
+  role?: AgentRole;
 }
 
 export interface AgentResult {
@@ -104,65 +119,21 @@ export interface AgentResult {
   iterations: number;
   usage: { input: number; output: number };
   transcript: LlmMessage[];
+  /**
+   * Los argumentos de la `finishTool` del rol, si la llamó (el veredicto
+   * del Reviewer). Null si terminó sin llamarla.
+   */
+  output?: Record<string, unknown> | null;
 }
-
-const SYSTEM_PROMPT = `Sos un agente de desarrollo que trabaja dentro de un container Linux aislado.
-El directorio de trabajo es /workspace.
-
-Reglas:
-- Verificá tu trabajo ejecutando los tests antes de dar la tarea por terminada.
-- Reportá el resultado con honestidad: si los tests fallan, decilo y pegá la salida real.
-- No agregues features, abstracciones ni refactors más allá de lo que la tarea pide.
-- No pidas permiso ni confirmación: trabajás de forma autónoma, nadie va a responderte.
-- Si el workspace ya tiene archivos, son del repo: leé cada archivo antes de modificarlo
-  y conservá lo que no tiene que ver con la tarea. Nunca reescribas un archivo de cero.
-- Antes de terminar, revisá tu último mensaje: si es un plan o una promesa de trabajo
-  que todavía no hiciste, hacelo ahora con tool calls en vez de anunciarlo.`;
-
-const TOOLS: LlmToolDefinition[] = [
-  {
-    name: 'bash',
-    description:
-      'Ejecuta un comando de shell en /workspace dentro del container. ' +
-      'Devuelve stdout, stderr y el exit code.',
-    parameters: {
-      type: 'object',
-      properties: {
-        command: { type: 'string', description: 'El comando a ejecutar' },
-      },
-      required: ['command'],
-    },
-  },
-  {
-    name: 'write_file',
-    description: 'Escribe un archivo, creando los directorios que falten.',
-    parameters: {
-      type: 'object',
-      properties: {
-        path: { type: 'string', description: 'Ruta absoluta, ej: /workspace/index.js' },
-        content: { type: 'string', description: 'Contenido completo del archivo' },
-      },
-      required: ['path', 'content'],
-    },
-  },
-  {
-    name: 'read_file',
-    description: 'Lee el contenido de un archivo.',
-    parameters: {
-      type: 'object',
-      properties: {
-        path: { type: 'string', description: 'Ruta absoluta del archivo' },
-      },
-      required: ['path'],
-    },
-  },
-];
 
 /** El motivo del proveedor puede traer la generacion entera: se recorta. */
 const MAX_REJECTION_CHARS = 500;
 
-function rejectionFeedback(reason: string): string {
-  const names = TOOLS.map((t) => t.name).join(', ');
+/** Techo de la salida de show_diff y run_tests: el resto es ruido caro. */
+const MAX_TOOL_OUTPUT_CHARS = 8_000;
+
+function rejectionFeedback(reason: string, tools: readonly LlmToolDefinition[]): string {
+  const names = tools.map((t) => t.name).join(', ');
   return (
     `Tu ultimo tool call fue rechazado y no se ejecuto: ${reason}\n` +
     `Las unicas tools que existen son: ${names}. ` +
@@ -191,8 +162,10 @@ export class AgentRunner {
     // Lo sembrado que el agente todavia no leyo. Leerlo o escribirlo lo saca:
     // despues de eso, el agente ya sabe que hay adentro.
     const unread = new Set(context.seededFiles ?? []);
+    const role = context.role ?? DEVELOPER;
+    const tools = role.tools;
     const messages: LlmMessage[] = [
-      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'system', content: role.systemPrompt },
       { role: 'user', content: task },
     ];
     const usage = { input: 0, output: 0 };
@@ -207,7 +180,7 @@ export class AgentRunner {
 
       let res: LlmResponse;
       try {
-        res = await this.llm.complete({ messages, tools: TOOLS });
+        res = await this.llm.complete({ messages, tools: [...tools] });
       } catch (err) {
         if (!(err instanceof LlmToolCallRejectedError)) throw err;
         // El modelo genero un tool call invalido y el proveedor lo rechazo
@@ -216,7 +189,7 @@ export class AgentRunner {
         // iteracion, asi que un modelo que insiste no puede loopear gratis.
         const reason = err.reason.slice(0, MAX_REJECTION_CHARS);
         onEvent({ type: 'tool_call_rejected', reason });
-        messages.push({ role: 'user', content: rejectionFeedback(reason) });
+        messages.push({ role: 'user', content: rejectionFeedback(reason, tools) });
         continue;
       }
       usage.input += res.usage.input;
@@ -233,7 +206,16 @@ export class AgentRunner {
       // Sin tool calls, el agente terminó su turno.
       if (res.toolCalls.length === 0) {
         onEvent({ type: 'done', reason: 'completed' });
-        return { reason: 'completed', iterations: i, usage, transcript: messages };
+        return {
+          reason: 'completed',
+          iterations: i,
+          usage,
+          transcript: messages,
+          // Algunos modelos escriben los argumentos de la finishTool como
+          // texto JSON en vez de llamarla (gpt-oss, eval de la spec 008).
+          // Si el turno termina con un objeto JSON, es la salida del rol.
+          ...(role.finishTool ? { output: jsonObjectIn(res.text) } : {}),
+        };
       }
 
       // Se chequea despues del corte por 'completed': si el agente ya termino,
@@ -247,7 +229,14 @@ export class AgentRunner {
       for (const call of res.toolCalls) {
         onEvent({ type: 'tool_call', name: call.name, args: call.arguments });
 
-        const output = await this.executeTool(call.name, call.arguments, unread, onEvent);
+        // La tool que entrega el resultado del rol cierra el turno: lo que
+        // venga despues en la misma respuesta ya no importa.
+        if (role.finishTool && call.name === role.finishTool) {
+          onEvent({ type: 'done', reason: 'completed' });
+          return { reason: 'completed', iterations: i, usage, transcript: messages, output: call.arguments };
+        }
+
+        const output = await this.executeTool(role, call.name, call.arguments, unread, onEvent);
 
         onEvent({
           type: 'tool_result',
@@ -294,11 +283,17 @@ export class AgentRunner {
    * por un typo en un comando.
    */
   private async executeTool(
+    role: AgentRole,
     name: string,
     args: Record<string, unknown>,
     unread: Set<string>,
     onEvent: (event: AgentEvent) => void,
   ): Promise<{ ok: boolean; text: string }> {
+    // El proveedor ya rechaza una tool que no se ofrecio, pero un rol de
+    // solo lectura no puede depender de que el proveedor valide.
+    if (!role.tools.some((t) => t.name === name)) {
+      return { ok: false, text: `Error: la tool "${name}" no esta disponible para el rol ${role.name}` };
+    }
     try {
       switch (name) {
         case 'bash': {
@@ -334,6 +329,22 @@ export class AgentRunner {
           if (rel !== null) unread.delete(rel);
           return { ok: true, text: content };
         }
+        case 'show_diff': {
+          const rel = workspaceRelative(String(args.path ?? ''));
+          if (rel === null) return { ok: false, text: 'Error: la ruta tiene que estar dentro de /workspace' };
+          const q = (p: string) => `'${p.replace(/'/g, `'\\''`)}'`;
+          // diff sale 1 cuando hay diferencias: es el caso normal, no un error.
+          const r = await this.sandbox.exec(
+            `diff -uN -- ${q(`${SEED_ORIGINAL}/${rel}`)} ${q(`/workspace/${rel}`)}`,
+          );
+          if (r.exitCode === 0) return { ok: true, text: `Sin cambios en ${rel}` };
+          if (r.exitCode === 1) return { ok: true, text: clip(r.stdout) };
+          return { ok: false, text: `Error: ${r.stderr.trim() || 'diff fallo'}` };
+        }
+        case 'run_tests': {
+          const r = await this.sandbox.exec('npm test 2>&1');
+          return { ok: r.exitCode === 0, text: `exit code: ${r.exitCode}\n${clip(r.stdout, true)}` };
+        }
         default:
           return { ok: false, text: `Error: tool desconocida "${name}"` };
       }
@@ -341,5 +352,35 @@ export class AgentRunner {
       const msg = err instanceof Error ? err.message : String(err);
       return { ok: false, text: `Error ejecutando ${name}: ${msg}` };
     }
+  }
+}
+
+/** Recorta una salida larga. La cola de un test es donde esta el error. */
+function clip(text: string, keepTail = false): string {
+  if (text.length <= MAX_TOOL_OUTPUT_CHARS) return text;
+  return keepTail
+    ? `…${text.slice(-MAX_TOOL_OUTPUT_CHARS)}`
+    : `${text.slice(0, MAX_TOOL_OUTPUT_CHARS)}…`;
+}
+
+/**
+ * Un objeto JSON que es TODO el texto, con o sin bloque ```json. Null si no.
+ * Conservador como parseTextToolCalls (ADR 0017): un texto que solo menciona
+ * JSON no es una salida.
+ */
+export function jsonObjectIn(text: string | null): Record<string, unknown> | null {
+  if (!text) return null;
+  const body = text
+    .trim()
+    .replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/, '$1')
+    .trim();
+  if (!body.startsWith('{')) return null;
+  try {
+    const parsed: unknown = JSON.parse(body);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
   }
 }

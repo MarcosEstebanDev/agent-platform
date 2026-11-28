@@ -4,7 +4,7 @@ import { OpenPullRequestUseCase } from '../application/open-pull-request.use-cas
 import { ReapStaleRunsUseCase } from '../application/reap-stale-runs.use-case.js';
 import { RunTicketUseCase } from '../application/run-ticket.use-case.js';
 import { SweepOrphanSandboxesUseCase } from '../application/sweep-orphan-sandboxes.use-case.js';
-import {
+import { readReviewConfig,
   buildLlm,
   buildSandboxFactory,
   readBudget,
@@ -81,6 +81,7 @@ const runTicket = new RunTicketUseCase(
   readBudget(),
   undefined,
   readExportOptions(),
+  readReviewConfig(),
 );
 const reaper = new ReapStaleRunsUseCase(tickets, staleAfterMs);
 const janitor = new SweepOrphanSandboxesUseCase(
@@ -194,6 +195,10 @@ const gatesPoll = setInterval(() => {
 console.log(`Worker escuchando la cola "${RUNS_QUEUE}"`);
 console.log(`  redis:        ${redisUrl}`);
 console.log(`  modelo:       ${llm.modelName}`);
+{
+  const review = readReviewConfig();
+  console.log(`  reviewer:     ${review.enabled ? `activo, hasta ${review.maxRounds} ronda(s) (ADR 0022)` : 'apagado (REVIEW_ENABLED=true lo prende)'}`);
+}
 console.log(`  concurrencia: ${concurrency}`);
 console.log(`  reaper:       cada ${reaperIntervalMs / 1000}s, umbral ${staleAfterMs / 1000}s`);
 console.log(`  repo:         ${github.repo} (base ${github.base})`);

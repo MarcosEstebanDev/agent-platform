@@ -193,6 +193,37 @@ export function narrateRunEvent(run: RunInfo, n: number, ev: RunEvent): ConsoleL
       return [];
     }
 
+    // Fase 4a (ADR 0022): quien esta trabajando, y que dijo el Reviewer.
+    case 'phase': {
+      const round = Number(p.round ?? 1);
+      if (p.role === 'reviewer') {
+        return [{ ...base, icon: '🔍', text: `El Reviewer revisa el cambio (ronda ${round})`, tone: 'info' }];
+      }
+      return round > 1
+        ? [{ ...base, icon: '🛠️', text: `El Developer corrige lo que pidió el Reviewer (ronda ${round})`, tone: 'info' }]
+        : [{ ...base, icon: '🛠️', text: 'El Developer arranca la tarea', tone: 'muted' }];
+    }
+
+    case 'review': {
+      if (p.missing) {
+        return [{ ...base, icon: '🔍', text: 'El Reviewer no entregó veredicto: se sigue sin su opinión', tone: 'warn' }];
+      }
+      const comments = Array.isArray(p.comments) ? (p.comments as Array<{ path?: string; comment?: string }>) : [];
+      if (p.verdict === 'approve') {
+        return [{ ...base, icon: '✅', text: `Reviewer: aprobado. ${clip(String(p.summary ?? ''))}`, tone: 'ok' }];
+      }
+      return [
+        { ...base, icon: '✋', text: `Reviewer: pide cambios. ${clip(String(p.summary ?? ''))}`, tone: 'warn' },
+        ...comments.map((c, i) => ({
+          ...base,
+          key: `${base.key}-c${i}`,
+          icon: '•',
+          text: `${c.path ? `${c.path}: ` : ''}${clip(String(c.comment ?? ''))}`,
+          tone: 'muted' as const,
+        })),
+      ];
+    }
+
     case 'workspace_seeded':
       return [{
         ...base,
