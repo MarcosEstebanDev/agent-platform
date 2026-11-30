@@ -30,6 +30,11 @@ export type AgentEvent =
    */
   | { type: 'write_blocked'; path: string }
   /**
+   * El rol termino su turno sin llamar a su finishTool y se le pidio una vez
+   * que la llame (ADR 0024). Sin esto, la revision en prosa se perdia.
+   */
+  | { type: 'finish_nudged'; tool: string }
+  /**
    * El workspace se sembro con el repo antes de arrancar (spec 006). Lo emite
    * el caso de uso, como 'artifact': es el principio de la historia que el
    * rescate cierra.
@@ -45,6 +50,7 @@ export type AgentEvent =
       summary: string;
       comments: ReviewComment[];
       missing?: boolean;
+      fromProse?: boolean;
     }
   /** Dependencias del repo, instaladas con red antes del agente (ADR 0020). */
   | {
@@ -170,6 +176,7 @@ export class AgentRunner {
     ];
     const usage = { input: 0, output: 0 };
     const startedAt = this.now();
+    let nudged = false;
 
     for (let i = 1; i <= this.budget.maxIterations; i++) {
       // El corte por tiempo se chequea ANTES de gastar otra llamada, no despues:
@@ -205,16 +212,35 @@ export class AgentRunner {
 
       // Sin tool calls, el agente terminó su turno.
       if (res.toolCalls.length === 0) {
+        // Algunos modelos escriben los argumentos de la finishTool como
+        // texto JSON en vez de llamarla (gpt-oss, eval de la spec 008).
+        // Si el turno termina con un objeto JSON, es la salida del rol.
+        const output = role.finishTool ? jsonObjectIn(res.text) : undefined;
+
+        // Un rol que tiene que entregar algo y no lo entrego recibe UN aviso
+        // (ADR 0024): en el eval 2, gpt-oss escribia la revision en prosa y
+        // sus objeciones se perdian. Solo si queda presupuesto: el aviso no
+        // puede convertir un turno terminado en uno cortado.
+        if (
+          role.finishTool &&
+          output === null &&
+          !nudged &&
+          i < this.budget.maxIterations &&
+          usage.input + usage.output < this.budget.maxTokens
+        ) {
+          nudged = true;
+          onEvent({ type: 'finish_nudged', tool: role.finishTool });
+          messages.push({ role: 'user', content: finishNudge(role.finishTool) });
+          continue;
+        }
+
         onEvent({ type: 'done', reason: 'completed' });
         return {
           reason: 'completed',
           iterations: i,
           usage,
           transcript: messages,
-          // Algunos modelos escriben los argumentos de la finishTool como
-          // texto JSON en vez de llamarla (gpt-oss, eval de la spec 008).
-          // Si el turno termina con un objeto JSON, es la salida del rol.
-          ...(role.finishTool ? { output: jsonObjectIn(res.text) } : {}),
+          ...(role.finishTool ? { output } : {}),
         };
       }
 
@@ -353,6 +379,14 @@ export class AgentRunner {
       return { ok: false, text: `Error ejecutando ${name}: ${msg}` };
     }
   }
+}
+
+/** El aviso a un rol que termino sin entregar su resultado (ADR 0024). */
+export function finishNudge(tool: string): string {
+  return (
+    `Terminaste sin llamar a ${tool}, y sin esa llamada tu trabajo no llega a ningun lado. ` +
+    `Llama a ${tool} ahora, con lo que ya concluiste. No escribas el resultado como texto.`
+  );
 }
 
 /** Recorta una salida larga. La cola de un test es donde esta el error. */

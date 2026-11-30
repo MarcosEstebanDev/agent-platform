@@ -77,9 +77,13 @@ async function runCase(name: string, mode: Mode, archive: Uint8Array, ref: strin
   const texts: string[] = [];
   const persist = async (e: AgentEvent) => {
     if (e.type === 'text') texts.push(e.text.slice(0, 400));
-    if (e.type === 'review') verdicts.push(e.missing ? 'sin-veredicto' : e.verdict);
-    if (e.type === 'phase' || e.type === 'review' || e.type === 'done') {
-      console.log(`    ${e.type}${'role' in e ? ` ${e.role}#${e.round}` : ''}${'verdict' in e ? ` ${e.verdict}` : ''}${'reason' in e ? ` ${e.reason}` : ''}`);
+    // La etiqueta, no el verdict crudo: un 'sin-veredicto' se guarda como
+    // approve y el log lo mostraba como si el Reviewer hubiera aprobado.
+    const label =
+      e.type === 'review' ? (e.missing ? 'sin-veredicto' : e.fromProse ? 'prosa→request_changes' : e.verdict) : null;
+    if (label) verdicts.push(label);
+    if (e.type === 'phase' || e.type === 'review' || e.type === 'done' || e.type === 'finish_nudged') {
+      console.log(`    ${e.type}${'role' in e ? ` ${e.role}#${e.round}` : ''}${label ? ` ${label}` : ''}${'reason' in e ? ` ${e.reason}` : ''}`);
     }
   };
 
