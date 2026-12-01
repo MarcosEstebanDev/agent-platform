@@ -43,6 +43,7 @@ Una spec puede describir algo que todavía no existe; un ADR nunca.
 | [0027](adr/0027-lo-que-mostro-la-demo-de-qa.md) | Lo que mostró la primera demo con QA y Reviewer juntos | Aceptada |
 | [0028](adr/0028-epicas-con-plan-aprobado.md) | Épicas: el Tech Lead propone un plan, una persona lo aprueba, y los hijos encadenan sus PRs | Aceptada |
 | [0029](adr/0029-janitor-por-instancia.md) | Cada janitor barre solo los sandboxes de su instancia | Aceptada |
+| [0030](adr/0030-techos-de-salida-y-turno-mudo.md) | Toda salida de tool tiene techo, y un turno mudo no cuenta como terminado | Aceptada |
 
 ## Comportamiento (Spec)
 

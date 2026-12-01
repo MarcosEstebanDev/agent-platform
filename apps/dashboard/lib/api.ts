@@ -94,6 +94,7 @@ export interface AgentEventRecord {
     | 'tool_call_rejected'
     | 'write_blocked'
     | 'finish_nudged'
+    | 'silence_nudged'
     | 'workspace_seeded'
     | 'phase'
     | 'review'

@@ -23,7 +23,7 @@ Leyenda: 🔴 bug · 🟡 deuda o límite conocido · 🟢 feature · 👤 lo ha
 | 7 | ~~🟡 Historial de motivos de rechazo~~ ✅ 2026-12-01: se acumulan (máximo 5) | Cada rechazo pisa el anterior y quien rechaza tiene que repetir lo que sigue valiendo | ADR 0028 |
 | 8 | ~~🔴 `PrismaTicketRepository.transition` no valida la lista blanca~~ ✅ 2026-12-01: `assertTransition` antes de tocar la base, verificado contra Postgres | Un caso de uso con un bug podría hacer una transición prohibida en producción y los tests no lo verían | Revisión 4c |
 | 9 | ~~🔴 Groq 400 `Parsing failed`~~ ✅ ya estaba resuelto: `output_parse_failed` es rechazo no fatal desde el PR #9 (commit `ea4bb2a`, 2026-11-28) | | Eval 2 |
-| 10 | 🟡 Casos de eval donde gpt-oss falle (tareas sobre código existente, más largas) | Sin eso no se puede medir si el Reviewer o QA valen lo que cuestan; hoy los dos están apagados | Specs 008 y 009 |
+| 10 | 🟡 Casos de eval donde gpt-oss falle — **en curso**: 3 casos sobre código existente; `legacy-mover` falla sin ayuda (spec 009, eval 3). Falta volver a correrlo en los 3 modos con cuota | Sin eso no se puede medir si el Reviewer o QA valen lo que cuestan; hoy los dos están apagados | Specs 008 y 009 |
 | 11 | 🟡 Dependencias múltiples (grafos, no solo cadenas) | Un diamante (C necesita A y B) obliga a serializar | ADR 0028 |
 
 ## Deuda técnica anotada

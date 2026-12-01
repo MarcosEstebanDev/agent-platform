@@ -510,3 +510,59 @@ test('isUnder normaliza la ruta antes de comparar', () => {
   assert.equal(isUnder('/workspace/.qa-acceptance-trampa/x.js', root), false);
   assert.equal(isUnder('.qa-acceptance/a.test.mjs', root), false, 'relativa no vale');
 });
+
+// ─── ADR 0030: techos de salida y el turno mudo ─────────────────────────────
+
+import { clipMiddle, SILENCE_NUDGE } from './agent-runner.js';
+
+const silent: LlmResponse = { text: null, toolCalls: [], stopReason: 'stop', usage: { input: 5, output: 1 } };
+
+test('un Developer que termina mudo recibe UN aviso y sigue trabajando', async () => {
+  const sandbox = new RecordingSandbox();
+  const { events, onEvent } = collect();
+  const result = await new AgentRunner(
+    new ScriptedLlm([silent, roleCall('bash', { command: 'npm test' }), done('listo, tests en verde')]),
+    sandbox,
+  ).run('tarea', onEvent);
+
+  assert.equal(events.filter((e) => e.type === 'silence_nudged').length, 1);
+  assert.ok(result.transcript.some((m) => m.role === 'user' && m.content === SILENCE_NUDGE));
+  assert.deepEqual(sandbox.commands, ['npm test'], 'después del aviso hizo el trabajo');
+});
+
+test('si insiste en el silencio, el aviso no se repite: termina', async () => {
+  const { events, onEvent } = collect();
+  const result = await new AgentRunner(new ScriptedLlm([silent, silent]), new NoopSandbox()).run('tarea', onEvent);
+  assert.equal(result.reason, 'completed');
+  assert.equal(events.filter((e) => e.type === 'silence_nudged').length, 1);
+});
+
+test('la salida de bash tiene techo y conserva las dos puntas', async () => {
+  const huge = `PRINCIPIO\n${'x'.repeat(50_000)}\nFINAL`;
+  const sandbox = new RecordingSandbox(() => ({ stdout: huge, stderr: '', exitCode: 0 }));
+  const result = await new AgentRunner(new ScriptedLlm([roleCall('bash', { command: 'ls -R' }), done()]), sandbox).run('tarea', () => {});
+  const out = String(result.transcript.find((m) => m.role === 'tool')?.content ?? '');
+  assert.ok(out.length < 9_000, `quedó en ${out.length}`);
+  assert.match(out, /PRINCIPIO/);
+  assert.match(out, /FINAL/);
+  assert.match(out, /caracteres cortados/);
+});
+
+test('read_file corta un archivo enorme y avisa que no se reescriba entero', async () => {
+  class BigFile extends NoopSandbox {
+    override async readFile(): Promise<string> {
+      return 'a'.repeat(100_000);
+    }
+  }
+  const result = await new AgentRunner(
+    new ScriptedLlm([roleCall('read_file', { path: '/workspace/package-lock.json' }), done()]),
+    new BigFile(),
+  ).run('tarea', () => {});
+  const out = String(result.transcript.find((m) => m.role === 'tool')?.content ?? '');
+  assert.ok(out.length < 41_000);
+  assert.match(out, /No lo reescribas entero/);
+});
+
+test('clipMiddle no toca lo que entra', () => {
+  assert.equal(clipMiddle('corto', 100), 'corto');
+});

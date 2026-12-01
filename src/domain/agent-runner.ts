@@ -36,6 +36,12 @@ export type AgentEvent =
    */
   | { type: 'finish_nudged'; tool: string }
   /**
+   * El rol terminó su turno sin tool calls y sin decir nada, y se le pidió
+   * una vez que siga (ADR 0030). gpt-oss-20b cortaba así sin haber hecho
+   * cambios, y la corrida terminaba "completed" con el workspace intacto.
+   */
+  | { type: 'silence_nudged' }
+  /**
    * El workspace se sembro con el repo antes de arrancar (spec 006). Lo emite
    * el caso de uso, como 'artifact': es el principio de la historia que el
    * rescate cierra.
@@ -178,6 +184,17 @@ const MAX_REJECTION_CHARS = 500;
 /** Techo de la salida de show_diff y run_tests: el resto es ruido caro. */
 const MAX_TOOL_OUTPUT_CHARS = 8_000;
 
+/**
+ * Más alto que el de bash: el agente necesita archivos enteros para
+ * reescribirlos, y cortar un archivo chico lo llevaría a perder contenido.
+ */
+const MAX_READ_FILE_CHARS = 40_000;
+
+/** El aviso a un rol que terminó su turno sin decir ni hacer nada (ADR 0030). */
+export const SILENCE_NUDGE =
+  'Terminaste tu turno sin llamar a ninguna tool y sin escribir nada. Si la tarea está hecha, ' +
+  'decí qué hiciste y cómo lo verificaste. Si no, seguí trabajando con tool calls.';
+
 function rejectionFeedback(reason: string, tools: readonly LlmToolDefinition[]): string {
   const names = tools.map((t) => t.name).join(', ');
   return (
@@ -217,6 +234,7 @@ export class AgentRunner {
     const usage = { input: 0, output: 0 };
     const startedAt = this.now();
     let nudged = false;
+    let silenceNudged = false;
 
     for (let i = 1; i <= this.budget.maxIterations; i++) {
       // El corte por tiempo se chequea ANTES de gastar otra llamada, no despues:
@@ -252,6 +270,23 @@ export class AgentRunner {
 
       // Sin tool calls, el agente terminó su turno.
       if (res.toolCalls.length === 0) {
+        // Terminar mudo no es terminar: no hay ni un "listo" ni un "no
+        // pude". UN aviso, con presupuesto (ADR 0030); si insiste, termina.
+        // Solo para roles sin finishTool (el Developer): los que tienen una
+        // ya reciben el aviso del ADR 0024, y dos avisos serían ruido.
+        if (
+          !role.finishTool &&
+          !res.text?.trim() &&
+          !silenceNudged &&
+          i < this.budget.maxIterations &&
+          usage.input + usage.output < this.budget.maxTokens
+        ) {
+          silenceNudged = true;
+          onEvent({ type: 'silence_nudged' });
+          messages.push({ role: 'user', content: SILENCE_NUDGE });
+          continue;
+        }
+
         // Algunos modelos escriben los argumentos de la finishTool como
         // texto JSON en vez de llamarla (gpt-oss, eval de la spec 008).
         // Si el turno termina con un objeto JSON, es la salida del rol.
@@ -366,8 +401,10 @@ export class AgentRunner {
         case 'bash': {
           const r = await this.sandbox.exec(String(args.command ?? ''));
           const parts = [`exit code: ${r.exitCode}`];
-          if (r.stdout.trim()) parts.push(`stdout:\n${r.stdout}`);
-          if (r.stderr.trim()) parts.push(`stderr:\n${r.stderr}`);
+          // Con techo (ADR 0030): un `ls -R` sobre node_modules metía todo en
+          // el transcript y Groq respondía 413.
+          if (r.stdout.trim()) parts.push(`stdout:\n${clipMiddle(r.stdout, MAX_TOOL_OUTPUT_CHARS)}`);
+          if (r.stderr.trim()) parts.push(`stderr:\n${clipMiddle(r.stderr, MAX_TOOL_OUTPUT_CHARS)}`);
           return { ok: r.exitCode === 0, text: parts.join('\n') };
         }
         case 'write_file': {
@@ -400,6 +437,18 @@ export class AgentRunner {
           const content = await this.sandbox.readFile(path);
           const rel = workspaceRelative(path);
           if (rel !== null) unread.delete(rel);
+          if (content.length > MAX_READ_FILE_CHARS) {
+            return {
+              ok: true,
+              text:
+                content.slice(0, MAX_READ_FILE_CHARS) +
+                `
+…
+[Archivo cortado: tiene ${content.length} caracteres y se mostraron ${MAX_READ_FILE_CHARS}. ` +
+                'No lo reescribas entero con write_file: perderías el resto. ' +
+                'Leé las partes que necesites con bash (sed -n, head, tail) y editá solo eso.]',
+            };
+          }
           return { ok: true, text: content };
         }
         case 'show_diff': {
@@ -450,6 +499,18 @@ export function finishNudge(tool: string): string {
     `Terminaste sin llamar a ${tool}, y sin esa llamada tu trabajo no llega a ningun lado. ` +
     `Llama a ${tool} ahora, con lo que ya concluiste. No escribas el resultado como texto.`
   );
+}
+
+/**
+ * Recorta una salida larga dejando el principio y el final: en un comando, lo
+ * que importa suele estar en las dos puntas (qué corrió y cómo terminó).
+ */
+export function clipMiddle(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const half = Math.floor(max / 2);
+  return `${text.slice(0, half)}
+… [${text.length - max} caracteres cortados] …
+${text.slice(-half)}`;
 }
 
 /** Recorta una salida larga. La cola de un test es donde esta el error. */
