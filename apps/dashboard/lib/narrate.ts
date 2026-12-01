@@ -75,7 +75,22 @@ export function narrateHistory(ev: HistoryEvent): ConsoleLine[] {
 
   switch (ev.type) {
     case 'created':
-      return [{ ...base, key, icon: '🎫', text: `Ticket creado: "${String(p.title ?? '')}"`, tone: 'info' }];
+      return [{
+        ...base,
+        key,
+        icon: '🎫',
+        text: `Ticket creado${p.by ? ` por ${String(p.by)}` : ''}: "${String(p.title ?? '')}"`,
+        tone: 'info',
+      }];
+
+    // ADR 0033: quién decidió sobre el plan de una épica.
+    case 'plan_decided': {
+      const by = String(p.by ?? 'alguien');
+      if (p.decision === 'approved') return [{ ...base, key, icon: '👍', text: `${by} aprobó el plan`, tone: 'ok' }];
+      if (p.decision === 'edited') return [{ ...base, key, icon: '✏️', text: `${by} editó el plan`, tone: 'info' }];
+      const why = p.feedback ? `: ${clip(String(p.feedback))}` : '';
+      return [{ ...base, key, icon: '👎', text: `${by} rechazó el plan${why}`, tone: 'warn' }];
+    }
 
     case 'status_changed': {
       const to = String(p.to ?? '');

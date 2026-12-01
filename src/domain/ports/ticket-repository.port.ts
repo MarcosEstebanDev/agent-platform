@@ -98,6 +98,10 @@ export interface NewTicket {
   /** Hijos de una épica (ADR 0028). */
   parentId?: string;
   dependsOnId?: string;
+  /** Quién lo crea, para la auditoría (ADR 0033). */
+  createdById?: string;
+  /** Su nombre, para la historia ("Ana creó el ticket"). */
+  createdByName?: string;
 }
 
 export interface TicketRepositoryPort {
@@ -109,6 +113,8 @@ export interface TicketRepositoryPort {
   listChildren(parentId: string): Promise<Ticket[]>;
   /** Guarda el plan del Tech Lead (JSON). No cambia el estado. */
   savePlan(id: string, plan: string): Promise<Ticket | null>;
+  /** Agrega un evento a la historia sin cambiar el ticket (decisiones sobre el plan). */
+  recordHistory(ticketId: string, event: TicketHistoryEvent): Promise<void>;
 
   /**
    * Los tickets con actividad en el rango (creados antes de `to` y tocados

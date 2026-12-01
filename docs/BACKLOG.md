@@ -24,11 +24,11 @@ Una consultora sin aislación entre clientes no puede usar la plataforma.
 |---|---|---|
 | 16a | 🟢 **Organizaciones y aislación**: `organization_id` en tickets y corridas, RLS como en helpdesk | Los datos de un cliente nunca se mezclan con los de otro |
 | 16b | 🟢 **Repos por organización** vía GitHub App (no un PAT global) | Hoy hay un solo `GITHUB_REPO` y un token con acceso a todo |
-| 16c | 🟢 **Roles**: Tech Lead (aprueba planes) · dev (revisa PRs) · viewer | Hoy hay un solo "dueño" con contraseña |
 | 16d | 🔴 **Reemplazar el proxy TCP público** de la demo (ADR 0025) | Base y Redis expuestas a internet no sirven con datos de terceros |
 | 16e | 🟢 Tickets que vienen de Jira o Linear (webhook o sync) | Un equipo ya tiene su backlog en otro lado; nadie va a recargar tickets a mano |
 | 16f | 📐 Facturación por organización, BYO key del LLM, self-hosted | El modelo de negocio de NEGOCIO.md, en un ADR de diseño |
 | 16g | 📐 SSO (SAML/OIDC) | Lo pide cualquier empresa mediana; para el portfolio alcanza con el diseño |
+| 22 | 🟢 Reset de contraseña y mail de invitación | Hoy el Tech Lead pasa el link a mano y no hay forma de recuperar una contraseña (ADR 0033) |
 
 ## Después
 
@@ -63,3 +63,4 @@ Una consultora sin aislación entre clientes no puede usar la plataforma.
 | 8 | 🔴 `PrismaTicketRepository.transition` valida la lista blanca, verificado contra Postgres | 2026-12-01 |
 | 9 | 🔴 Groq 400 `Parsing failed`: ya estaba resuelto desde el PR #9 (`ea4bb2a`) | 2026-11-28 |
 | 20 | 💰 Costo por ticket, épica y mes, por modelo y a precio de lista ([ADR 0032](adr/0032-costo-por-ticket.md)), verificado con una corrida real | 2026-12-01 |
+| 16c | 👥 Usuarios con roles (Tech Lead · Dev · Viewer), login, invitaciones y auditoría ([ADR 0033](adr/0033-usuarios-y-roles.md)), verificado en la API y en la web | 2026-12-01 |

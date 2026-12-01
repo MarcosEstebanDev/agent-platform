@@ -11,12 +11,13 @@ import { formatUsd, type EpicView, type Ticket } from '@/lib/api';
 export function EpicPanel({
   epic,
   view,
-  owner,
+  canDecide,
   childCosts = [],
 }: {
   epic: Ticket;
   view: EpicView;
-  owner: boolean;
+  /** Solo un Tech Lead aprueba, edita o rechaza el plan (ADR 0033). */
+  canDecide: boolean;
   childCosts?: Array<{ ticketId: string; usd: number }>;
 }) {
   const byId = new Map(view.children.map((c) => [c.id, c]));
@@ -63,14 +64,14 @@ export function EpicPanel({
               ))}
             </ol>
           )}
-          {owner && epic.status === 'PLANNED' ? (
+          {canDecide && epic.status === 'PLANNED' ? (
             <>
               <PlanEditor id={epic.id} summary={view.plan.summary} subtickets={view.plan.subtickets} />
               <PlanDecision id={epic.id} />
             </>
           ) : null}
-          {!owner && epic.status === 'PLANNED' ? (
-            <p className="muted">Esperando que una persona apruebe o rechace el plan.</p>
+          {!canDecide && epic.status === 'PLANNED' ? (
+            <p className="muted">Esperando que un Tech Lead apruebe, edite o rechace el plan.</p>
           ) : null}
         </div>
       ) : (

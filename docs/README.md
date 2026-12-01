@@ -46,6 +46,7 @@ Una spec puede describir algo que todavía no existe; un ADR nunca.
 | [0030](adr/0030-techos-de-salida-y-turno-mudo.md) | Toda salida de tool tiene techo, y un turno mudo no cuenta como terminado | Aceptada |
 | [0031](adr/0031-publico-empresas.md) | La plataforma es para equipos de desarrollo y consultoras, no para devs individuales | Aceptada |
 | [0032](adr/0032-costo-por-ticket.md) | El costo se calcula por modelo, a precio de lista | Aceptada |
+| [0033](adr/0033-usuarios-y-roles.md) | Usuarios con roles, por invitación, y la API decide | Aceptada |
 
 ## Comportamiento (Spec)
 
@@ -61,6 +62,7 @@ Una spec puede describir algo que todavía no existe; un ADR nunca.
 | [008](specs/008-reviewer.md) | Reviewer antes del PR | 4a | Implementada |
 | [009](specs/009-qa.md) | QA: tests de aceptación que el Developer no ve | 4b | Implementada |
 | [010](specs/010-tech-lead.md) | Tech Lead: épicas partidas en tickets | 4c | Implementada |
+| [011](specs/011-usuarios-y-roles.md) | Usuarios, roles y auditoría | producto | Implementada y verificada |
 
 ## Cómo leer esto
 

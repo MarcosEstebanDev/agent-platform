@@ -1,3 +1,4 @@
+import { Requires } from './access.js';
 import {
   BadRequestException,
   ConflictException,
@@ -50,6 +51,7 @@ export class GitHubController {
    * Lo que no se evalue aca lo levanta el poller del worker.
    */
   @Post('webhooks/github')
+  @Requires('public')
   @HttpCode(202)
   async webhook(
     // Solo se usan body y rawBody: tipar la request de Express entera pediria
@@ -90,6 +92,7 @@ export class GitHubController {
    * PR fallaron. Usa el trabajo ya rescatado: no reejecuta al agente.
    */
   @Post('tickets/:id/pull-request')
+  @Requires('ticket:run')
   async retryPullRequest(@Param('id') id: string) {
     if (!this.openPullRequest) throw new ServiceUnavailableException('Falta GITHUB_TOKEN');
 
@@ -112,6 +115,7 @@ export class GitHubController {
 
   /** Evalua los gates de un ticket ya, sin esperar al webhook ni al poller. */
   @Post('tickets/:id/gates')
+  @Requires('ticket:run')
   async evaluate(@Param('id') id: string) {
     if (!this.evaluateGates) throw new ServiceUnavailableException('Falta GITHUB_TOKEN');
     if (!(await this.tickets.findById(id))) throw new NotFoundException(`No existe el ticket ${id}`);

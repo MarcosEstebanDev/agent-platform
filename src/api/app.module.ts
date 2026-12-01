@@ -1,5 +1,9 @@
 import { APP_GUARD } from '@nestjs/core';
-import { WriteAccessGuard } from './write-access.guard.js';
+import { AccessGuard } from './access.guard.js';
+import { AuthController } from './auth.controller.js';
+import { AuthUseCase } from '../application/auth.use-case.js';
+import { PrismaUserRepository } from '../infrastructure/persistence/prisma-user.repository.js';
+import { NodeSecrets } from '../infrastructure/auth/node-secrets.js';
 import { Inject, Injectable, Module, type OnApplicationShutdown } from '@nestjs/common';
 import { EnqueueTicketUseCase } from '../application/enqueue-ticket.use-case.js';
 import {
@@ -35,6 +39,7 @@ import {
   REJECT_EPIC_PLAN,
   EDIT_EPIC_PLAN,
   TICKET_COST,
+  AUTH,
   GITHUB_CONFIG,
   OPEN_PULL_REQUEST,
   PRISMA,
@@ -70,10 +75,16 @@ export class QueueShutdown implements OnApplicationShutdown {
 }
 
 @Module({
-  controllers: [TicketsController, GitHubController, CostsController],
+  controllers: [TicketsController, GitHubController, CostsController, AuthController],
   providers: [
-    // Escribir exige la API key; leer es la demo pública (write-access.ts).
-    { provide: APP_GUARD, useClass: WriteAccessGuard },
+    // Leer es la demo pública; escribir pide un usuario con el permiso que
+    // declara la ruta, o la API key (ADR 0033).
+    { provide: APP_GUARD, useClass: AccessGuard },
+    {
+      provide: AUTH,
+      useFactory: (prisma: PrismaClient) => new AuthUseCase(new PrismaUserRepository(prisma), new NodeSecrets()),
+      inject: [PRISMA],
+    },
     QueueShutdown,
     {
       provide: PRISMA,

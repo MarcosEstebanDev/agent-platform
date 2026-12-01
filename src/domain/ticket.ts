@@ -123,6 +123,8 @@ export interface Ticket {
   baseBranch: string | null;
   /** El plan del Tech Lead, como JSON (ver `readPlan` en epic.ts). Solo épicas. */
   plan: string | null;
+  /** Quién lo creó (ADR 0033). Null en tickets viejos o creados con la API key. */
+  createdById: string | null;
 
   // ─── Entrega (fases 2 y 3) ───────────────────────────────────────────────
   /** Rama donde vive el trabajo. Se guarda apenas se pushea, antes del PR. */

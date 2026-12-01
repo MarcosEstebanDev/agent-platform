@@ -89,7 +89,7 @@ export class ApproveEpicPlanUseCase {
     private readonly reconcile: ReconcileEpicUseCase,
   ) {}
 
-  async execute(epicId: string): Promise<EpicActionResult> {
+  async execute(epicId: string, by = 'alguien'): Promise<EpicActionResult> {
     const epic = await this.tickets.findById(epicId);
     if (!epic) return { ok: false, reason: 'not_found', detail: `No existe el ticket ${epicId}` };
     if (epic.kind !== 'EPIC' || epic.status !== 'PLANNED') {
@@ -100,6 +100,7 @@ export class ApproveEpicPlanUseCase {
 
     const delegated = await this.tickets.transition(epicId, 'PLANNED', 'DELEGATED');
     if (!delegated) return { ok: false, reason: 'invalid_status', detail: 'Otro proceso movió la épica' };
+    await this.tickets.recordHistory(epicId, { type: 'plan_decided', decision: 'approved', by });
 
     const idByKey = new Map<string, string>();
     const children: Ticket[] = [];
@@ -130,7 +131,7 @@ export class RejectEpicPlanUseCase {
     private readonly enqueue: EnqueueTicketUseCase,
   ) {}
 
-  async execute(epicId: string, feedback: string): Promise<EpicActionResult> {
+  async execute(epicId: string, feedback: string, by = 'alguien'): Promise<EpicActionResult> {
     const epic = await this.tickets.findById(epicId);
     if (!epic) return { ok: false, reason: 'not_found', detail: `No existe el ticket ${epicId}` };
     if (epic.kind !== 'EPIC' || epic.status !== 'PLANNED') {
@@ -138,6 +139,12 @@ export class RejectEpicPlanUseCase {
     }
     const assigned = await this.tickets.transition(epicId, 'PLANNED', 'ASSIGNED');
     if (!assigned) return { ok: false, reason: 'invalid_status', detail: 'Otro proceso movió la épica' };
+    await this.tickets.recordHistory(epicId, {
+      type: 'plan_decided',
+      decision: 'rejected',
+      by,
+      feedback: feedback.trim().slice(0, 500),
+    });
     await this.tickets.updateDelivery(epicId, {
       // Suma el motivo a los de rechazos anteriores (backlog #7).
       gateFeedback: rejectionFeedback(epic.gateFeedback, feedback),
@@ -157,7 +164,7 @@ export class RejectEpicPlanUseCase {
 export class EditEpicPlanUseCase {
   constructor(private readonly tickets: TicketRepositoryPort) {}
 
-  async execute(epicId: string, raw: Record<string, unknown>): Promise<EpicActionResult> {
+  async execute(epicId: string, raw: Record<string, unknown>, by = 'alguien'): Promise<EpicActionResult> {
     const epic = await this.tickets.findById(epicId);
     if (!epic) return { ok: false, reason: 'not_found', detail: `No existe el ticket ${epicId}` };
     if (epic.kind !== 'EPIC' || epic.status !== 'PLANNED') {
@@ -166,6 +173,7 @@ export class EditEpicPlanUseCase {
     const parsed = parsePlan(raw);
     if (!parsed.ok) return { ok: false, reason: 'invalid_plan', detail: parsed.reason };
     await this.tickets.savePlan(epicId, JSON.stringify(parsed.plan));
+    await this.tickets.recordHistory(epicId, { type: 'plan_decided', decision: 'edited', by });
     // Queda en la historia: el plan que se aprueba ya no es el del Tech Lead.
     await this.tickets.updateDelivery(epicId, { statusReason: 'plan_edited' });
     return { ok: true, epic: (await this.tickets.findById(epicId)) ?? epic, children: [] };

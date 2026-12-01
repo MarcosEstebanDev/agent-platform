@@ -18,3 +18,4 @@ export const APPROVE_EPIC_PLAN = Symbol('APPROVE_EPIC_PLAN');
 export const REJECT_EPIC_PLAN = Symbol('REJECT_EPIC_PLAN');
 export const EDIT_EPIC_PLAN = Symbol('EDIT_EPIC_PLAN');
 export const TICKET_COST = Symbol('TICKET_COST');
+export const AUTH = Symbol('AUTH');

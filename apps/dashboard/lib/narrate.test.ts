@@ -234,3 +234,13 @@ test('el turno mudo se narra como aviso (ADR 0030)', () => {
   assert.match(line!.text, /sin decir nada/);
   assert.equal(line!.tone, 'warn');
 });
+
+test('la historia nombra a quién creó el ticket y quién decidió el plan (ADR 0033)', () => {
+  const h = (type: string, payload: Record<string, unknown>) =>
+    narrateHistory({ id: 1, type, payload, at: AT } as Parameters<typeof narrateHistory>[0])[0]!.text;
+  assert.match(h('created', { title: 'X', by: 'Dante' }), /creado por Dante/);
+  assert.doesNotMatch(h('created', { title: 'X' }), /por/);
+  assert.match(h('plan_decided', { decision: 'approved', by: 'Lea' }), /Lea aprobó el plan/);
+  assert.match(h('plan_decided', { decision: 'rejected', by: 'Lea', feedback: 'juntá dos' }), /Lea rechazó el plan: juntá dos/);
+  assert.match(h('plan_decided', { decision: 'edited', by: 'Lea' }), /Lea editó el plan/);
+});
