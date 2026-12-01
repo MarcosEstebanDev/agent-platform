@@ -1,7 +1,10 @@
 # agent-platform
 
-Plataforma de orquestación de agentes de desarrollo: un agente coordinador
-organiza tickets, delega implementación, y el ciclo cierra con PR, tests y deploy.
+Plataforma para que **equipos de desarrollo y consultoras** deleguen tickets
+a agentes de IA **sin perder el control** de su repo: un agente Tech Lead
+parte las épicas, una persona aprueba el plan, los agentes trabajan en
+sandboxes aislados, y CI decide si el PR sirve. Nada entra al repo sin que
+una persona lo mergee. Ver [el caso de negocio](docs/NEGOCIO.md).
 
 **Agnóstica del proveedor.** El dominio no sabe qué LLM ni qué sandbox hay
 debajo — eso vive en adapters intercambiables.
@@ -165,7 +168,7 @@ ninguna credencial cruza esa frontera — ver
 | **—** | Fixes del code review de la cadena: entrega idempotente, sha sembrado, `+x`, export O(cambios) — [ADR 0021](docs/adr/0021-linea-de-base-fuera-del-sandbox.md) | ✅ |
 | **—** | Calendario de tickets: creados y cerrados por día, en la zona de quien mira (`/calendar`, `GET /tickets/calendar`) | ✅ |
 | **—** | Despliegue en Railway: API + dashboard + Postgres + Redis, worker con Docker aparte (proxy TCP + webhook, [ADR 0025](docs/adr/0025-worker-local-contra-railway.md)); demo pública de solo lectura — [guía](docs/despliegue.md) | ✅ |
-| **—** | Tests (390 + 6 contra Docker real) + 30 ADRs + 10 specs + eval del Reviewer y de QA | ✅ |
+| **—** | Tests (390 + 6 contra Docker real) + 31 ADRs + 10 specs + eval del Reviewer y de QA | ✅ |
 | 2 | Ramas y pull requests — [spec 003](docs/specs/003-pull-requests.md) | ✅ verificado |
 | 3 | Gates de calidad — [spec 004](docs/specs/004-gates-de-calidad.md) | ✅ verificado |
 | 4a | Multiagente: **Reviewer** que no escribe, antes del PR, con eval de tests ocultos — [spec 008](docs/specs/008-reviewer.md) | ✅ |
