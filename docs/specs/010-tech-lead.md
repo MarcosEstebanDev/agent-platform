@@ -1,6 +1,6 @@
 # Spec 010 — Tech Lead: épicas partidas en tickets
 
-**Fase:** 4c · **Estado:** Implementada (falta verificar los hijos de punta a punta) · [ADR 0028](../adr/0028-epicas-con-plan-aprobado.md)
+**Fase:** 4c · **Estado:** Implementada y verificada · [ADR 0028](../adr/0028-epicas-con-plan-aprobado.md)
 
 ## Objetivo
 
@@ -77,8 +77,24 @@ playground, con todo corriendo en local:
   agotó su cuota diaria (199.157 de 200.000 tokens). qwen no supo usar el
   feedback: primero dio 5 tickets sobre un solo archivo y después repitió la
   dependencia equivocada. No se aprobó ninguno de los dos.
-- ⏳ **Falta correr los hijos de punta a punta** (PRs encadenados y épica en
-  `DONE`) con cuota de Groq. Ese camino está cubierto con tests unitarios.
+
+**Segunda épica, *geometría encadenada*, verificada de punta a punta** con
+`gpt-oss-20b`, que tiene su propia cuota diaria en Groq:
+
+- `qwen3.8-27b` armó 3 planes y en los 3 perdió las dependencias: escribía
+  `dependsOn_key_de_area` en vez de `dependsOn`, y el parser lo ignoraba en
+  silencio. Ahora cualquier campo `depends*` cuenta como dependencia y el
+  esquema declara `additionalProperties: false`.
+- `gpt-oss-20b` armó el plan correcto (1 → 2 → 3), y una persona lo aprobó.
+- Los PRs quedaron encadenados: #16 (área) contra `main`, #17 (perímetro)
+  contra la rama de área y #18 (esCuadrado) contra la rama de perímetro. Los
+  tres en `DONE` por CI, y la épica en `DONE`.
+- 🔴 `esCuadrado` falló la primera vez porque **el janitor del otro worker**
+  (el que apunta a Railway, en el mismo Docker) destruyó su sandbox. Al
+  reintentar el hijo, la épica volvió de `FAILED` a `DELEGATED` sola, y
+  después a `DONE`. El bug del janitor está en el backlog (#2, ADR 0029).
+- ⚠️ El PR #18 no trajo el test de `esCuadrado` y CI quedó verde igual. QA
+  estaba apagado: es el caso que QA existe para agarrar.
 
 De la demo salieron dos cambios: el prompt del Tech Lead ahora pide encadenar
 cuando un ticket necesita el código de dos anteriores, y el tablero tiene una
