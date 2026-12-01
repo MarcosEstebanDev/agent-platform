@@ -218,6 +218,8 @@ const SUBMIT_PLAN_TOOL: LlmToolDefinition = {
             dependsOn: { type: 'string', description: 'key del subticket que tiene que estar terminado antes (opcional)' },
           },
           required: ['key', 'title', 'task'],
+          // Sin campos inventados: en la demo, "dependsOn_key_de_area" (ADR 0028).
+          additionalProperties: false,
         },
       },
     },

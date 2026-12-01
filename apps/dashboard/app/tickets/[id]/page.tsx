@@ -104,7 +104,8 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
 
       {ticket.gateFeedback ? (
         <>
-          <h2>Feedback de CI para el proximo intento</h2>
+          {/* En una épica el feedback es el motivo del rechazo del plan, no CI (ADR 0028). */}
+          <h2>{ticket.kind === 'EPIC' ? 'Motivo del último rechazo del plan' : 'Feedback de CI para el proximo intento'}</h2>
           <pre className="task-box">{ticket.gateFeedback}</pre>
         </>
       ) : null}

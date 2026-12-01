@@ -87,3 +87,23 @@ test('la tarea del Tech Lead lleva la épica y los archivos', () => {
   assert.match(t, /- src\/math\.js/);
   assert.match(t, /submit_plan/);
 });
+
+test('una dependencia con el nombre mal escrito no se pierde en silencio', () => {
+  // El caso real de la demo: qwen3.8-27b inventó el nombre del campo.
+  const r = parsePlan({
+    summary: 's',
+    subtickets: [
+      { key: '1', title: 'área', task: 'a' },
+      { key: '2', title: 'perímetro', task: 'b', dependsOn_key_de_area: '1' },
+      { key: '3', title: 'esCuadrado', task: 'c', dependsOn_key_de_perimetro: '2' },
+    ],
+  });
+  assert.ok(r.ok);
+  assert.deepEqual(r.plan.subtickets.map((s) => s.dependsOn), [undefined, '1', '2']);
+});
+
+test('dos dependencias distintas en un subticket invalidan el plan', () => {
+  const r = parsePlan({ subtickets: [sub('1'), sub('2'), { key: '3', title: 'c', task: 'c', dependsOn: '1', dependsOnTambien: '2' }] });
+  assert.equal(r.ok, false);
+  if (!r.ok) assert.match(r.reason, /más de una dependencia/);
+});

@@ -47,13 +47,19 @@ export function parsePlan(args: Record<string, unknown> | null): PlanParse {
   const seen = new Set<string>();
   for (const [i, item] of raw.entries()) {
     if (typeof item !== 'object' || item === null) return { ok: false, reason: `El subticket ${i + 1} no es un objeto.` };
-    const { key, title, task, dependsOn } = item as Record<string, unknown>;
+    const fields = item as Record<string, unknown>;
+    const { key, title, task } = fields;
+    const deps = dependencyFields(fields);
+    if (deps.length > 1) {
+      return { ok: false, reason: `El subticket ${i + 1} tiene más de una dependencia (${deps.join(', ')}); el máximo es una.` };
+    }
+    const dependsOn = deps[0];
     const k = typeof key === 'string' && key.trim() ? key.trim() : String(i + 1);
     if (seen.has(k)) return { ok: false, reason: `La key "${k}" está repetida.` };
     if (typeof title !== 'string' || !title.trim()) return { ok: false, reason: `El subticket "${k}" no tiene título.` };
     if (typeof task !== 'string' || !task.trim()) return { ok: false, reason: `El subticket "${k}" no tiene tarea.` };
 
-    const dep = typeof dependsOn === 'string' && dependsOn.trim() ? dependsOn.trim() : undefined;
+    const dep = dependsOn;
     // Solo hacia atrás: así no puede haber ciclos, y el orden del plan es un
     // orden válido de ejecución.
     if (dep !== undefined && !seen.has(dep)) {
@@ -69,6 +75,21 @@ export function parsePlan(args: Record<string, unknown> | null): PlanParse {
   }
   const summary = typeof args.summary === 'string' ? args.summary.trim().slice(0, MAX_SUMMARY_CHARS) : '';
   return { ok: true, plan: { summary, subtickets } };
+}
+
+/**
+ * Los valores de dependencia de un subticket, sin repetir. Una dependencia no
+ * se puede perder en silencio: en la demo del 2026-12-01, qwen3.8-27b escribió
+ * "dependsOn_key_de_area" en vez de "dependsOn", el parser lo ignoró y el plan
+ * quedó sin dependencias. Cualquier campo que empiece con "depends" cuenta
+ * como dependencia; si nombra algo que no es un subticket anterior, la
+ * validación de siempre lo rechaza.
+ */
+function dependencyFields(fields: Record<string, unknown>): string[] {
+  const values = Object.entries(fields)
+    .filter(([name, value]) => /^depends/i.test(name) && typeof value === 'string' && value.trim())
+    .map(([, value]) => (value as string).trim());
+  return [...new Set(values)];
 }
 
 /** El plan guardado en el ticket. Null si no hay o si no se puede leer. */
