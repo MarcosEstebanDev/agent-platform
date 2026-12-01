@@ -4,6 +4,7 @@ import { Inject, Injectable, Module, type OnApplicationShutdown } from '@nestjs/
 import { EnqueueTicketUseCase } from '../application/enqueue-ticket.use-case.js';
 import {
   ApproveEpicPlanUseCase,
+  EditEpicPlanUseCase,
   ReconcileEpicUseCase,
   RejectEpicPlanUseCase,
 } from '../application/epic.use-case.js';
@@ -29,6 +30,7 @@ import {
   RECONCILE_EPIC,
   APPROVE_EPIC_PLAN,
   REJECT_EPIC_PLAN,
+  EDIT_EPIC_PLAN,
   GITHUB_CONFIG,
   OPEN_PULL_REQUEST,
   PRISMA,
@@ -102,6 +104,11 @@ export class QueueShutdown implements OnApplicationShutdown {
       useFactory: (tickets: TicketRepositoryPort, reconcile: ReconcileEpicUseCase) =>
         new ApproveEpicPlanUseCase(tickets, reconcile),
       inject: [TICKET_REPOSITORY, RECONCILE_EPIC],
+    },
+    {
+      provide: EDIT_EPIC_PLAN,
+      useFactory: (tickets: TicketRepositoryPort) => new EditEpicPlanUseCase(tickets),
+      inject: [TICKET_REPOSITORY],
     },
     {
       provide: REJECT_EPIC_PLAN,

@@ -7,6 +7,7 @@ import { ReapStaleRunsUseCase } from '../application/reap-stale-runs.use-case.js
 import { RunTicketUseCase } from '../application/run-ticket.use-case.js';
 import { SweepOrphanSandboxesUseCase } from '../application/sweep-orphan-sandboxes.use-case.js';
 import { readQaConfig,
+  readTechLeadLlm,
   readReviewConfig,
   buildLlm,
   buildSandboxFactory,
@@ -88,6 +89,7 @@ const runTicket = new RunTicketUseCase(
   readExportOptions(),
   readReviewConfig(),
   readQaConfig(),
+  readTechLeadLlm(),
 );
 const reaper = new ReapStaleRunsUseCase(tickets, staleAfterMs);
 const janitor = new SweepOrphanSandboxesUseCase(
@@ -230,6 +232,8 @@ console.log(`  modelo:       ${llm.modelName}`);
 const qa = readQaConfig();
 console.log(`  qa:           ${qa.enabled ? `activo, hasta ${qa.maxRounds} corrida(s)${qa.llm ? `, con ${qa.llm.modelName}` : ''} (ADR 0026)` : 'apagado (QA_ENABLED=true lo prende)'}`);
 }
+const techLead = readTechLeadLlm();
+console.log(`  tech lead:    ${techLead ? techLead.modelName : 'el mismo modelo (TECH_LEAD_LLM_MODEL lo cambia)'}`);
 console.log(`  concurrencia: ${concurrency}`);
 console.log(`  instancia:    ${sandboxInstance()} (el janitor solo barre sus sandboxes, ADR 0029)`);
 console.log(`  reaper:       cada ${reaperIntervalMs / 1000}s, umbral ${staleAfterMs / 1000}s`);

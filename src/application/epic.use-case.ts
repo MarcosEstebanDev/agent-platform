@@ -1,4 +1,4 @@
-import { epicVerdict, readPlan, readyChildren } from '../domain/epic.js';
+import { epicVerdict, parsePlan, readPlan, readyChildren, rejectionFeedback } from '../domain/epic.js';
 import type { TicketRepositoryPort } from '../domain/ports/ticket-repository.port.js';
 import type { Ticket } from '../domain/ticket.js';
 import type { EnqueueTicketUseCase } from './enqueue-ticket.use-case.js';
@@ -138,12 +138,36 @@ export class RejectEpicPlanUseCase {
     }
     const assigned = await this.tickets.transition(epicId, 'PLANNED', 'ASSIGNED');
     if (!assigned) return { ok: false, reason: 'invalid_status', detail: 'Otro proceso movió la épica' };
-    const why = feedback.trim() || 'Sin motivo.';
     await this.tickets.updateDelivery(epicId, {
-      gateFeedback: `Una persona rechazó el plan anterior. Motivo: ${why}\nHacé un plan nuevo que tenga esto en cuenta.`,
+      // Suma el motivo a los de rechazos anteriores (backlog #7).
+      gateFeedback: rejectionFeedback(epic.gateFeedback, feedback),
       statusReason: 'plan_rejected',
     });
     await this.enqueue.execute(epicId);
     return { ok: true, epic: (await this.tickets.findById(epicId)) ?? assigned, children: [] };
+  }
+}
+
+/**
+ * Una persona corrige el plan antes de aprobarlo (backlog #5): por ejemplo,
+ * un dependsOn que el modelo no puso. En la demo de la 4c hicieron falta 4
+ * rechazos para algo que se arreglaba cambiando un campo. El plan editado se
+ * valida igual que el del Tech Lead: una persona tampoco puede meter un ciclo.
+ */
+export class EditEpicPlanUseCase {
+  constructor(private readonly tickets: TicketRepositoryPort) {}
+
+  async execute(epicId: string, raw: Record<string, unknown>): Promise<EpicActionResult> {
+    const epic = await this.tickets.findById(epicId);
+    if (!epic) return { ok: false, reason: 'not_found', detail: `No existe el ticket ${epicId}` };
+    if (epic.kind !== 'EPIC' || epic.status !== 'PLANNED') {
+      return { ok: false, reason: 'invalid_status', detail: `Solo se edita el plan de una épica en PLANNED (está en ${epic.status})` };
+    }
+    const parsed = parsePlan(raw);
+    if (!parsed.ok) return { ok: false, reason: 'invalid_plan', detail: parsed.reason };
+    await this.tickets.savePlan(epicId, JSON.stringify(parsed.plan));
+    // Queda en la historia: el plan que se aprueba ya no es el del Tech Lead.
+    await this.tickets.updateDelivery(epicId, { statusReason: 'plan_edited' });
+    return { ok: true, epic: (await this.tickets.findById(epicId)) ?? epic, children: [] };
   }
 }

@@ -221,3 +221,14 @@ export function readQaConfig(): { enabled: boolean; maxRounds: number; llm?: Llm
       : {}),
   };
 }
+
+/** Modelo propio del Tech Lead (backlog #6, ADR 0028). Sin TECH_LEAD_LLM_MODEL, el de siempre. */
+export function readTechLeadLlm(): LlmPort | undefined {
+  const model = process.env.TECH_LEAD_LLM_MODEL;
+  if (!model) return undefined;
+  return new OpenAiCompatibleAdapter({
+    baseUrl: process.env.TECH_LEAD_LLM_BASE_URL ?? requireEnv('LLM_BASE_URL'),
+    apiKey: process.env.TECH_LEAD_LLM_API_KEY ?? requireEnv('LLM_API_KEY'),
+    model,
+  });
+}
