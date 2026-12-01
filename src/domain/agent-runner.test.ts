@@ -96,6 +96,7 @@ test('corta por reloj de pared antes de gastar otra llamada al proveedor', async
     type: 'done',
     reason: 'budget_exceeded',
     budget: 'wall_clock',
+    role: 'developer',
   });
 });
 

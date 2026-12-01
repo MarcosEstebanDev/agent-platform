@@ -87,7 +87,11 @@ export function buildPullRequestBody(input: PullRequestBodyInput): string {
     } else {
       const n = qa.tests.files.length;
       const summary = qa.tests.summary ? ` — ${flat(qa.tests.summary, 200)}` : '';
-      lines.push(`- ${n} ${n === 1 ? 'archivo' : 'archivos'} de tests de aceptación, escritos antes del código y fuera del PR${summary}`);
+      lines.push(
+        qa.tests.reused
+          ? `- ${n} ${n === 1 ? 'archivo' : 'archivos'} de tests de aceptación de un intento anterior, reusados y fuera del PR`
+          : `- ${n} ${n === 1 ? 'archivo' : 'archivos'} de tests de aceptación, escritos antes del código y fuera del PR${summary}`,
+      );
     }
     for (const r of qa.runs) {
       lines.push(`- Corrida ${r.round}: ${r.passed}/${r.total} tests de aceptación pasan`);
@@ -166,6 +170,7 @@ interface QaTestsEntry {
   files?: string[];
   summary?: string;
   missing?: boolean;
+  reused?: boolean;
 }
 
 interface QaRunEntry {

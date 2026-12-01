@@ -59,6 +59,11 @@ export interface DevelopInput {
   review: ReviewConfig;
   /** Opcional para no tocar a quien no usa QA: sin esto, apagado. */
   qa?: QaConfig;
+  /**
+   * Los tests de QA de un intento anterior del mismo ticket. Si hay, QA no
+   * corre otra vez (ADR 0027): mismos tests en cada intento, y sin tokens.
+   */
+  previousAcceptance?: readonly QaTestFile[];
   /** La tarea completa para el Developer (con workspace y feedback de CI). */
   task: string;
   /** La tarea tal como la escribio el humano: es contra lo que se revisa. */
@@ -195,6 +200,19 @@ async function writeAcceptanceTests(
   runRole: RunRole,
 ): Promise<QaTestFile[]> {
   const { sandbox, persist } = input;
+
+  const previous = acceptQaFiles(input.previousAcceptance ?? []);
+  if (previous.length > 0) {
+    await persist({
+      type: 'qa_tests',
+      files: previous.map((f) => f.path),
+      summary: 'Los tests de QA del intento anterior del ticket.',
+      reused: true,
+      tests: previous,
+    });
+    return previous;
+  }
+
   await persist({ type: 'phase', role: 'qa', round: 1 });
   const written = await runRole(
     qaTask(input.ticketTask, input.seededFiles),
@@ -217,7 +235,7 @@ async function writeAcceptanceTests(
     type: 'qa_tests',
     files: accepted.map((f) => f.path),
     summary: summary.slice(0, 500),
-    ...(accepted.length === 0 ? { missing: true } : {}),
+    ...(accepted.length === 0 ? { missing: true } : { tests: accepted }),
   });
   return accepted;
 }

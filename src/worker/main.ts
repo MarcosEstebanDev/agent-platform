@@ -108,7 +108,7 @@ const worker = new Worker<RunTicketJobData>(
 
     const result = await runTicket.execute(ticketId, (event) => {
       if (event.type === 'tool_call') console.log(`  > ${event.name}`);
-      if (event.type === 'done') console.log(`  = ${event.reason}`);
+      if (event.type === 'done') console.log(`  = ${event.role ? `${event.role} ` : ''}${event.reason}`);
     });
 
     if (!result.ok) {

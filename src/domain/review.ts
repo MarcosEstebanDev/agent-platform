@@ -70,9 +70,12 @@ export function parseReview(args: Record<string, unknown> | null, prose?: string
     .slice(0, MAX_COMMENTS);
 
   const summary = typeof args.summary === 'string' ? args.summary.trim().slice(0, MAX_COMMENT_CHARS) : '';
-  // Pedir cambios sin decir cuáles no le sirve a nadie: cuenta como aprobado.
-  const verdict: ReviewVerdict =
-    args.verdict === 'request_changes' && comments.length > 0 ? 'request_changes' : 'approve';
+  // Pedir cambios sin decir nada no le sirve a nadie: cuenta como aprobado.
+  // Pero el resumen ya dice qué está mal (ADR 0027): en la demo del
+  // 2026-12-01 el Reviewer pidió cambios con "Falta implementar toRoman…" y
+  // sin comments, y la traza y el PR mostraban "aprobado".
+  const explained = comments.length > 0 || summary.length > 0;
+  const verdict: ReviewVerdict = args.verdict === 'request_changes' && explained ? 'request_changes' : 'approve';
   return { verdict, summary, comments };
 }
 

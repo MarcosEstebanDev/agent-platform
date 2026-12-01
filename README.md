@@ -26,11 +26,64 @@ Los problemas concretos que resuelve, y dónde está la respuesta:
 | Que no haya credenciales dentro del sandbox | Git no entra. Clonar, commitear y pushear pasan del lado del orquestador, así que no hay token adentro que proteger | [ADR 0010](docs/adr/0010-git-fuera-del-sandbox.md) |
 | El agente se autoaprueba ("all tests pass") | La lista blanca no tiene `IN_PROGRESS → DONE`. El agente termina en un PR, y DONE lo dan los checks de CI que el agente no puede escribir: regla pura en el dominio, webhook firmado + poller de respaldo, tope de 3 rechazos | [ADR 0013](docs/adr/0013-el-veredicto-de-los-gates-vive-en-el-dominio.md) |
 | Que el PR falle y haya que volver a pagar al agente | La rama se guarda apenas se pushea, antes del PR. Reintentar el PR usa el trabajo ya rescatado: cero tokens | [ADR 0012](docs/adr/0012-pull-requests-por-la-api-rest.md) |
-| Probar todo esto sin levantar nada | Puertos + dobles: **219 tests en ~10 s**, sin base, sin Docker, sin Redis, sin LLM y sin GitHub | [Tests](#tests) |
+| Probar todo esto sin levantar nada | Puertos + dobles: **352 tests en ~10 s**, sin base, sin Docker, sin Redis, sin LLM y sin GitHub | [Tests](#tests) |
 
 > Proyecto de portfolio. El objetivo es mostrar el **criterio detrás de cada
 > decisión** —documentado como ADRs, incluidas las veces que el diseño chocó
 > con la realidad y hubo que corregirlo— antes que la cantidad de features.
+
+## La vida de un ticket
+
+La plataforma no se programa a sí misma: sus agentes trabajan sobre un
+**repo destino** (`GITHUB_REPO`). Para verificarla se usa
+[agent-platform-playground](https://github.com/MarcosEstebanDev/agent-platform-playground),
+donde cada ticket terminó en un PR. Ninguno se mergea solo: mergear lo decide
+una persona.
+
+```
+ 👤 Una persona crea el ticket (dashboard o API): título + tarea
+          │
+          ▼
+   BACKLOG ──"encolar"──► ASSIGNED          job en Redis (BullMQ), jobId = ticketId
+                             │
+                             │ un worker libre hace el claim
+                             ▼
+                        IN_PROGRESS ┌──────── corrida en un sandbox Docker efímero ────────┐
+                             │      │ 1. siembra el repo + npm ci; después se corta la red  │
+                             │      │ 2. 🧪 QA escribe tests ocultos     (QA_ENABLED)       │
+                             │      │ 3. 🛠️ Developer: bash · read_file · write_file        │
+                             │      │ 4. 🧪 tests de QA ─ fallan ─► vuelve el Developer     │
+                             │      │ 5. 🔍 Reviewer ─ pide cambios ─► vuelve el Developer  │
+                             │      │    (REVIEW_ENABLED)                                   │
+                             │      │ 6. 📦 rescata el diff y destruye el sandbox           │
+                             │      │ 💓 latido cada 30 s; sin latido, el reaper la cierra  │
+                             │      └──────────────────────────────────────────────────────┘
+                             │
+          sin cambios, presupuesto agotado o worker muerto ──────────────► FAILED
+                             │
+                             ▼  rama feature/TICKET-<id>, commit y PR (git fuera del sandbox)
+                          PR_OPEN
+                             │  CI de GitHub Actions: webhook check_suite o poller cada 60 s
+                             ▼
+                      CHECKS_RUNNING
+                        │         │
+                    CI ✅         CI ❌
+                        ▼         ▼
+              CHECKS_PASSED    CHANGES_REQUESTED ── < 3 rechazos ──► ASSIGNED
+                        │         │                (los logs de CI van al agente, y el
+                        ▼         │                 mismo PR se actualiza)
+                      DONE        └──────────────── 3 rechazos ─────► FAILED
+                        │
+                        ▼
+              👤 una persona decide si mergea          FAILED ──reintentar──► ASSIGNED
+```
+
+**El agente nunca decide que terminó bien.** Lo deciden CI (`DONE` o
+`FAILED`) y después una persona (el merge). Un caso real del playground
+muestra por qué: en `clamp` (PR #14), un modelo chico hizo que una función
+sincrónica devolviera una Promise para pasar **su propio** test, que estaba
+mal escrito, y CI quedó verde. Para eso está QA: tests escritos antes del
+código y que el Developer no ve ([ADR 0026](docs/adr/0026-qa-escribe-antes-y-a-ciegas.md)).
 
 ## Arquitectura
 
@@ -106,7 +159,7 @@ ninguna credencial cruza esa frontera — ver
 | **—** | Fixes del code review de la cadena: entrega idempotente, sha sembrado, `+x`, export O(cambios) — [ADR 0021](docs/adr/0021-linea-de-base-fuera-del-sandbox.md) | ✅ |
 | **—** | Calendario de tickets: creados y cerrados por día, en la zona de quien mira (`/calendar`, `GET /tickets/calendar`) | ✅ |
 | **—** | Despliegue en Railway: API + dashboard + Postgres + Redis, worker con Docker aparte (proxy TCP + webhook, [ADR 0025](docs/adr/0025-worker-local-contra-railway.md)); demo pública de solo lectura — [guía](docs/despliegue.md) | ✅ |
-| **—** | Tests (348 + 6 contra Docker real) + 26 ADRs + 9 specs + eval del Reviewer y de QA | ✅ |
+| **—** | Tests (352 + 6 contra Docker real) + 27 ADRs + 9 specs + eval del Reviewer y de QA | ✅ |
 | 2 | Ramas y pull requests — [spec 003](docs/specs/003-pull-requests.md) | ✅ verificado |
 | 3 | Gates de calidad — [spec 004](docs/specs/004-gates-de-calidad.md) | ✅ verificado |
 | 4a | Multiagente: **Reviewer** que no escribe, antes del PR, con eval de tests ocultos — [spec 008](docs/specs/008-reviewer.md) | ✅ |

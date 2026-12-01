@@ -192,3 +192,16 @@ test('QA se narra: sus tests ocultos, cada corrida y por qué vuelve el Develope
   assert.match(failed[1]!.text, /NaN: devolvió 0/);
   assert.notEqual(failed[0]!.key, failed[1]!.key);
 });
+
+test('el fin del turno de cada rol no se narra como el fin de la corrida', () => {
+  const done = (payload: Record<string, unknown>) =>
+    narrateRunEvent(RUN, 1, { seq: 1, type: 'done', payload, at: AT })[0]!;
+
+  assert.match(done({ reason: 'completed', role: 'qa' }).text, /^QA terminó de escribir sus tests/);
+  assert.match(done({ reason: 'completed', role: 'reviewer' }).text, /Reviewer terminó la revisión/);
+  assert.match(done({ reason: 'completed', role: 'developer' }).text, /Developer da su parte por hecha/);
+  assert.doesNotMatch(done({ reason: 'completed', role: 'qa' }).text, /Corrida/);
+  assert.match(done({ reason: 'budget_exceeded', budget: 'tokens', role: 'developer' }).text, /se cortó \(budget_exceeded \(tokens\)\)/);
+  // Trazas de antes del rol en 'done': como siempre.
+  assert.match(done({ reason: 'completed' }).text, /Corrida 1 terminada/);
+});
