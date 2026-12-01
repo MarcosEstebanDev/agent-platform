@@ -1,6 +1,8 @@
 import {
   AgentRunner,
   DEFAULT_BUDGET,
+  mergeUsage,
+  type UsageByModel,
   type AgentBudget,
   type AgentEvent,
   type AgentResult,
@@ -76,7 +78,7 @@ export interface DevelopInput {
 export interface DevelopOutcome {
   /** El ultimo Developer: es el que define como termino la corrida. */
   result: AgentResult;
-  totals: { iterations: number; input: number; output: number };
+  totals: { iterations: number; input: number; output: number; byModel: UsageByModel };
   /** Rondas de revision que corrieron. 0 con el Reviewer apagado. */
   reviewRounds: number;
   /** Corridas de los tests de QA. 0 con QA apagado o sin tests. */
@@ -91,7 +93,7 @@ export interface DevelopOutcome {
  */
 export async function developWithReview(input: DevelopInput): Promise<DevelopOutcome> {
   const { llm, sandbox, budget, startedAt, review, persist } = input;
-  const totals = { iterations: 0, input: 0, output: 0 };
+  const totals = { iterations: 0, input: 0, output: 0, byModel: {} as UsageByModel };
   let reviewRounds = 0;
 
   // Cada rol corre con lo que QUEDA del presupuesto de la corrida: el
@@ -111,6 +113,7 @@ export async function developWithReview(input: DevelopInput): Promise<DevelopOut
     totals.iterations += r.iterations;
     totals.input += r.usage.input;
     totals.output += r.usage.output;
+    mergeUsage(totals.byModel, r.usageByModel);
     return r;
   };
 

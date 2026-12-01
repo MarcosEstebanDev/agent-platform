@@ -24,6 +24,9 @@ import { PrismaTicketRepository } from '../infrastructure/persistence/prisma-tic
 import { BullMqQueueAdapter } from '../infrastructure/queue/bullmq-queue.adapter.js';
 import { GitHubController } from './github.controller.js';
 import { TicketsController } from './tickets.controller.js';
+import { CostsController } from './costs.controller.js';
+import { TicketCostUseCase } from '../application/ticket-cost.use-case.js';
+import { readPrices } from '../domain/pricing.js';
 import {
   ENQUEUE_TICKET,
   EVALUATE_GATES,
@@ -31,6 +34,7 @@ import {
   APPROVE_EPIC_PLAN,
   REJECT_EPIC_PLAN,
   EDIT_EPIC_PLAN,
+  TICKET_COST,
   GITHUB_CONFIG,
   OPEN_PULL_REQUEST,
   PRISMA,
@@ -66,7 +70,7 @@ export class QueueShutdown implements OnApplicationShutdown {
 }
 
 @Module({
-  controllers: [TicketsController, GitHubController],
+  controllers: [TicketsController, GitHubController, CostsController],
   providers: [
     // Escribir exige la API key; leer es la demo pública (write-access.ts).
     { provide: APP_GUARD, useClass: WriteAccessGuard },
@@ -115,6 +119,13 @@ export class QueueShutdown implements OnApplicationShutdown {
       useFactory: (tickets: TicketRepositoryPort, enqueue: EnqueueTicketUseCase) =>
         new RejectEpicPlanUseCase(tickets, enqueue),
       inject: [TICKET_REPOSITORY, ENQUEUE_TICKET],
+    },
+    // Costo en USD a precio de lista (backlog #20). LLM_PRICES pisa los defaults.
+    {
+      provide: TICKET_COST,
+      useFactory: (tickets: TicketRepositoryPort) =>
+        new TicketCostUseCase(tickets, readPrices(process.env.LLM_PRICES)),
+      inject: [TICKET_REPOSITORY],
     },
     {
       provide: TICKET_CALENDAR,

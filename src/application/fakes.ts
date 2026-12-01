@@ -270,6 +270,14 @@ export class FakeTicketRepository implements TicketRepositoryPort {
       .map((r) => ({ id: r.id, ticketId: r.ticketId }));
   }
 
+  async listRunsStartedBetween(range: { from: Date; to: Date }): Promise<AgentRunRecord[]> {
+    const ids = [...this.runs.values()]
+      .filter((r) => r.startedAt >= range.from && r.startedAt < range.to)
+      .map((r) => r.ticketId);
+    const all = await Promise.all([...new Set(ids)].map((id) => this.listRuns(id)));
+    return all.flat().filter((r) => r.startedAt >= range.from && r.startedAt < range.to);
+  }
+
   async listRuns(ticketId: string): Promise<AgentRunRecord[]> {
     return [...this.runs.values()]
       .filter((r) => r.ticketId === ticketId)
@@ -285,6 +293,7 @@ export class FakeTicketRepository implements TicketRepositoryPort {
         inputTokens: r.summary?.inputTokens ?? 0,
         outputTokens: r.summary?.outputTokens ?? 0,
         error: r.summary?.error ?? null,
+        usageByModel: r.summary?.usageByModel ?? null,
       }));
   }
 

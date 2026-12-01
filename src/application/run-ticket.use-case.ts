@@ -249,6 +249,7 @@ export class RunTicketUseCase {
           iterations: totals.iterations,
           inputTokens: totals.input,
           outputTokens: totals.output,
+          usageByModel: totals.byModel,
           // Cortar por presupuesto no es un fallo del agente, pero sin dejar
           // constancia del motivo el FAILED queda inexplicable en el dashboard.
           error: result.budget ? `presupuesto agotado: ${result.budget}` : undefined,
@@ -348,6 +349,7 @@ export class RunTicketUseCase {
         iterations: result.iterations,
         inputTokens: result.usage.input,
         outputTokens: result.usage.output,
+        usageByModel: result.usageByModel,
         error: result.budget ? `presupuesto agotado: ${result.budget}` : undefined,
       },
     };

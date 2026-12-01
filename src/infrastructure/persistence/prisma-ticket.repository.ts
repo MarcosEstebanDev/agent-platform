@@ -1,6 +1,6 @@
 import type { DateRange, StatusTransition } from '../../domain/ticket-calendar.js';
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
-import type { AgentEvent } from '../../domain/agent-runner.js';
+import type { AgentEvent, UsageByModel } from '../../domain/agent-runner.js';
 import type {
   AgentEventRecord,
   AgentRunRecord,
@@ -176,6 +176,7 @@ export class PrismaTicketRepository implements TicketRepositoryPort {
         iterations: summary.iterations,
         inputTokens: summary.inputTokens,
         outputTokens: summary.outputTokens,
+        usageByModel: summary.usageByModel ? JSON.stringify(summary.usageByModel) : null,
         error: summary.error ?? null,
       },
     });
@@ -259,12 +260,28 @@ export class PrismaTicketRepository implements TicketRepositoryPort {
     };
   }
 
+  async listRunsStartedBetween(range: DateRange): Promise<AgentRunRecord[]> {
+    const runs = await this.prisma.agentRun.findMany({
+      where: { startedAt: { gte: range.from, lt: range.to } },
+      orderBy: { startedAt: 'asc' },
+    });
+    return runs.map((r) => ({
+      ...r,
+      outcome: r.outcome as RunOutcome | null,
+      usageByModel: parseUsage(r.usageByModel),
+    }));
+  }
+
   async listRuns(ticketId: string): Promise<AgentRunRecord[]> {
     const runs = await this.prisma.agentRun.findMany({
       where: { ticketId },
       orderBy: { startedAt: 'desc' },
     });
-    return runs.map((r) => ({ ...r, outcome: r.outcome as RunOutcome | null }));
+    return runs.map((r) => ({
+      ...r,
+      outcome: r.outcome as RunOutcome | null,
+      usageByModel: parseUsage(r.usageByModel),
+    }));
   }
 
   async listEvents(
@@ -293,4 +310,15 @@ async function record(
   await tx.ticketEvent.create({
     data: { ticketId, type, payload: payload as Prisma.InputJsonValue },
   });
+}
+
+/** El uso por modelo guardado como JSON. Null si no hay o si está roto: el costo se estima. */
+function parseUsage(json: string | null): UsageByModel | null {
+  if (!json) return null;
+  try {
+    const value = JSON.parse(json) as unknown;
+    return typeof value === 'object' && value !== null ? (value as UsageByModel) : null;
+  } catch {
+    return null;
+  }
 }

@@ -1,6 +1,6 @@
 import { NewTicketForm } from '@/components/new-ticket-form';
 import { StatusBadge } from '@/components/badges';
-import { ApiUnreachableError, COLUMNS, listTickets, type Ticket } from '@/lib/api';
+import { ApiUnreachableError, COLUMNS, costLabel, getMonthCost, listTickets, type MonthCost, type Ticket } from '@/lib/api';
 import { viewerIsOwner } from '@/lib/session';
 
 // El tablero refleja estado que cambia solo (los workers mueven tickets sin
@@ -9,11 +9,13 @@ export const dynamic = 'force-dynamic';
 
 export default async function Home() {
   let tickets: Ticket[] = [];
+  let month: MonthCost | null = null;
   let error: string | null = null;
   const owner = await viewerIsOwner();
 
   try {
     tickets = await listTickets();
+    month = await getMonthCost().catch(() => null);
   } catch (err) {
     error =
       err instanceof ApiUnreachableError
@@ -26,6 +28,11 @@ export default async function Home() {
   return (
     <>
       <h1>Tickets</h1>
+      {month && month.tickets.length ? (
+        <p className="card-meta" style={{ marginTop: -8 }}>
+          Costo de este mes a precio de lista: <strong>{costLabel(month)}</strong> en {month.tickets.length} tickets
+        </p>
+      ) : null}
       <p className="muted" style={{ marginTop: 0, marginBottom: 20 }}>
         Un ticket es una instruccion para un agente. El orquestador lo encola, un
         worker lo ejecuta en un container aislado, y todo queda registrado.
