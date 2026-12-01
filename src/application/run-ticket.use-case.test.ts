@@ -887,8 +887,9 @@ test('con el tope de rondas el PR se abre igual, con los comentarios pendientes'
   assert.match(vcs.pullRequests[0]!.body, /falta el caso del cero/);
 });
 
-test('un Reviewer que no entrega revision no frena el PR y queda registrado', async () => {
-  const { tickets, useCase } = buildWithReview([textResponse('listo'), textResponse('me parece bien')]);
+test('un Reviewer que no entrega nada no frena el PR y queda registrado', async () => {
+  const silent: LlmResponse = { text: null, toolCalls: [], stopReason: 'stop', usage: { input: 1, output: 1 } };
+  const { tickets, useCase } = buildWithReview([textResponse('listo'), silent, silent]);
   tickets.seed('BACKLOG');
 
   const result = await useCase.execute('T-1');
@@ -897,6 +898,50 @@ test('un Reviewer que no entrega revision no frena el PR y queda registrado', as
   assert.equal(result.ticket.status, 'PR_OPEN');
   const review = tickets.events.map((e) => e.event).find((e) => e.type === 'review');
   assert.ok(review && review.type === 'review' && review.missing === true);
+});
+
+test('una revision en prosa vuelve al Developer como pedido de cambios (ADR 0024)', async () => {
+  const seen: string[] = [];
+  const scripted = [
+    textResponse('listo v1'),
+    textResponse('**Problemas detectados**\n1. No se eliminan acentos ni la ñ'),
+    textResponse('sigo sin llamar a nada'),
+    textResponse('listo v2'),
+    submit('approve'),
+  ];
+  const tickets = new FakeTicketRepository();
+  let n = 0;
+  const llm: LlmPort = {
+    modelName: 'spy',
+    async complete({ messages }) {
+      seen.push(JSON.stringify(messages));
+      return scripted[n++]!;
+    },
+  };
+  const vcs = new FakeVcs();
+  const useCase = new RunTicketUseCase(
+    tickets,
+    llm,
+    new FakeSandboxFactory(),
+    deliveryFor(tickets, vcs),
+    {},
+    undefined,
+    {},
+    { enabled: true, maxRounds: 2 },
+  );
+  tickets.seed('BACKLOG');
+
+  const result = await useCase.execute('T-1');
+
+  assert.ok(result.ok);
+  assert.equal(n, 5);
+  assert.match(seen[2]!, /Terminaste sin llamar a submit_review/, 'primero se le pide el veredicto');
+  assert.match(seen[3]!, /acentos ni la ñ/, 'la objecion llega al Developer de la ronda 2');
+  assert.deepEqual(
+    eventTypes(tickets).map((e) => (e.type === 'review' ? `${e.verdict}${e.fromProse ? '(prosa)' : ''}` : e.type)),
+    ['phase', 'phase', 'request_changes(prosa)', 'phase', 'phase', 'approve'],
+  );
+  assert.match(vcs.pullRequests[0]!.body, /Ronda 1: pidió cambios \(revisión escrita como texto/);
 });
 
 test('con el Reviewer apagado no hay fases: la corrida es la de siempre', async () => {

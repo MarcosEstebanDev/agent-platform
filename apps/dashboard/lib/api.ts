@@ -83,6 +83,7 @@ export interface AgentEventRecord {
     | 'tool_result'
     | 'tool_call_rejected'
     | 'write_blocked'
+    | 'finish_nudged'
     | 'workspace_seeded'
     | 'phase'
     | 'review'

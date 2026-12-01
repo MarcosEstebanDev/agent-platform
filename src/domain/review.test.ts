@@ -29,6 +29,23 @@ test('si el Reviewer no entrego revision, se sigue y se deja constancia', () => 
   assert.equal(r.missing, true);
 });
 
+test('sin submit_review pero con texto, la revision en prosa pide cambios (ADR 0024)', () => {
+  const r = parseReview(null, '**Problemas**\n1. No se eliminan acentos ni la ñ');
+  assert.equal(r.verdict, 'request_changes');
+  assert.equal(r.fromProse, true);
+  assert.equal(r.missing, undefined);
+  assert.match(r.comments[0]!.comment, /acentos ni la ñ/);
+  assert.match(reviewFeedback(r), /acentos ni la ñ/, 'llega al Developer');
+});
+
+test('la prosa tiene su propio tope, mas largo que un comentario', () => {
+  assert.equal(parseReview(null, 'x'.repeat(5000)).comments[0]!.comment.length, 2000);
+});
+
+test('un texto vacio no es una revision', () => {
+  assert.equal(parseReview(null, '   ').missing, true);
+});
+
 test('los comentarios tienen tope de cantidad y de largo', () => {
   const r = parseReview({
     verdict: 'request_changes',

@@ -156,4 +156,20 @@ test('las fases y el veredicto del Reviewer se narran, con cada comentario', () 
   assert.notEqual(lines[0]!.key, lines[1]!.key, 'las keys de React no se pisan');
 
   assert.equal(ev('review', { round: 1, verdict: 'approve', summary: 'ok', comments: [] })[0]!.tone, 'ok');
+
+  const prose = ev('review', {
+    round: 1,
+    verdict: 'request_changes',
+    summary: 'x',
+    comments: [{ comment: 'No se eliminan acentos' }],
+    fromProse: true,
+  });
+  assert.match(prose[0]!.text, /no llamó a submit_review/);
+  assert.match(prose[1]!.text, /acentos/);
+});
+
+test('el aviso por la tool de cierre se narra', () => {
+  const [line] = narrateRunEvent(RUN, 1, { seq: 1, type: 'finish_nudged', payload: { tool: 'submit_review' }, at: AT });
+  assert.match(line!.text, /sin llamar a submit_review/);
+  assert.equal(line!.tone, 'warn');
 });

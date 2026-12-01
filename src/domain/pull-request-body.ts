@@ -65,10 +65,14 @@ export function buildPullRequestBody(input: PullRequestBodyInput): string {
     for (const r of reviews) {
       const label = r.missing
         ? 'sin revisión (el Reviewer no entregó veredicto)'
-        : r.verdict === 'approve'
-          ? 'aprobado'
-          : 'pidió cambios';
-      lines.push(`- Ronda ${r.round}: ${label}${r.summary && !r.missing ? ` — ${flat(r.summary, 200)}` : ''}`);
+        : r.fromProse
+          ? 'pidió cambios (revisión escrita como texto, sin submit_review)'
+          : r.verdict === 'approve'
+            ? 'aprobado'
+            : 'pidió cambios';
+      // En la prosa, el resumen es la etiqueta: lo que dijo va en el comentario.
+      const summary = r.summary && !r.missing && !r.fromProse ? ` — ${flat(r.summary, 200)}` : '';
+      lines.push(`- Ronda ${r.round}: ${label}${summary}`);
       for (const c of r.comments) lines.push(`  - ${c.path ? `\`${c.path}\`: ` : ''}${flat(c.comment, 300)}`);
     }
   }
@@ -137,6 +141,7 @@ interface ReviewEntry {
   summary: string;
   comments: Array<{ path?: string; comment: string }>;
   missing?: boolean;
+  fromProse?: boolean;
 }
 
 /** Los veredictos del Reviewer, tal como quedaron en la traza (ADR 0022). */

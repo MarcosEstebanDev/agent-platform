@@ -209,6 +209,18 @@ export function narrateRunEvent(run: RunInfo, n: number, ev: RunEvent): ConsoleL
         return [{ ...base, icon: '🔍', text: 'El Reviewer no entregó veredicto: se sigue sin su opinión', tone: 'warn' }];
       }
       const comments = Array.isArray(p.comments) ? (p.comments as Array<{ path?: string; comment?: string }>) : [];
+      if (p.fromProse) {
+        return [
+          { ...base, icon: '✋', text: 'Reviewer: no llamó a submit_review; su revisión escrita se toma como pedido de cambios', tone: 'warn' },
+          ...comments.map((c, i) => ({
+            ...base,
+            key: `${base.key}-c${i}`,
+            icon: '•',
+            text: clip(String(c.comment ?? '')),
+            tone: 'muted' as const,
+          })),
+        ];
+      }
       if (p.verdict === 'approve') {
         return [{ ...base, icon: '✅', text: `Reviewer: aprobado. ${clip(String(p.summary ?? ''))}`, tone: 'ok' }];
       }
@@ -223,6 +235,14 @@ export function narrateRunEvent(run: RunInfo, n: number, ev: RunEvent): ConsoleL
         })),
       ];
     }
+
+    case 'finish_nudged':
+      return [{
+        ...base,
+        icon: '👉',
+        text: `El agente terminó sin llamar a ${String(p.tool ?? 'su tool de cierre')}: se le pide una vez que la llame`,
+        tone: 'warn',
+      }];
 
     case 'workspace_seeded':
       return [{

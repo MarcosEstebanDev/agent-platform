@@ -148,6 +148,14 @@ function Evento({ ev }: { ev: AgentEventRecord }) {
         </div>
       );
 
+    case 'finish_nudged':
+      return (
+        <div className="ev">
+          <span className="ev-seq">{ev.seq}</span>
+          <span className="ev-fail">👉 terminó sin {String(p.tool ?? '?')}: se le pidió que la llame</span>
+        </div>
+      );
+
     case 'tool_call_rejected':
       return (
         <div className="ev">

@@ -92,3 +92,34 @@ la tarea ("exportá..."). Es justo lo que un Reviewer grande debería agarrar:
 la segunda mitad (qwen + Reviewer `gpt-oss`) corre cuando vuelva la cuota de
 Groq. Y refuerza que el primer respaldo sea un proveedor con un modelo
 grande, con Ollama como último nivel.
+
+## Eval 2: segunda mitad, Developer chico + Reviewer grande (2026-11-30)
+
+Perfil `qwen-dev`: `qwen2.5-coder:7b` como Developer y `gpt-oss-120b` (Groq)
+como Reviewer. Detalle en [eval/review/RESULTS-qwen-dev.md](../../eval/review/RESULTS-qwen-dev.md).
+
+| | Sin Reviewer | Con Reviewer, antes del ADR 0024 | Con Reviewer, con ADR 0024 |
+|---|---|---|---|
+| Pasan los tests ocultos | 0/6 | 1/6 (`clamp`) | 0/6 |
+| Tokens | 21.737 | 80.929 | 101.966 |
+
+- **Bug encontrado:** en 3 de 4 revisiones sin veredicto, gpt-oss había
+  revisado bien, pero en prosa y sin llamar a `submit_review`. Sus objeciones
+  se tiraban y el trabajo seguía como aprobado. El ✅ de `clamp` fue así: el
+  Reviewer escribió *"Problemas detectados"* y contó como aprobación. Lo
+  arregla el [ADR 0024](../adr/0024-la-revision-en-prosa-no-se-pierde.md).
+- **Con el fix** (re-corridos `clamp` y `slugify`), el aviso funcionó: gpt-oss
+  entregó `request_changes` estructurado con los problemas correctos. Igual
+  qwen no los supo corregir en la ronda 2, y `clamp` no repitió el pase de
+  suerte.
+- `average` y `palindrome`: qwen deja el código en un bloque de texto y no lo
+  escribe, el diff queda vacío y el Reviewer ni corre.
+- La tabla de RESULTS mezcla corridas: `divide`, `duration`, `average` y
+  `palindrome` son de antes del fix (estos dos últimos no llegan al Reviewer).
+
+**Decisión: `REVIEW_ENABLED` sigue apagado por default.** El Reviewer detecta
+bien los problemas, pero **no rescata a un Developer débil**: el cuello de
+botella es que el 7B no actúa o no sabe corregir lo que le piden. Con un
+Developer grande (eval 1) aprueba siempre y suma un 50 % de costo. Para la
+fase 4b (QA), el eval se mide con `gpt-oss` como Developer y casos más
+difíciles, no con qwen.

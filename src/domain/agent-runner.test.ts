@@ -357,13 +357,53 @@ test('submit_review cierra el turno y devuelve el veredicto como salida', async 
   assert.equal(events.at(-1)?.type, 'done');
 });
 
-test('si el Reviewer termina sin submit_review, la salida es null', async () => {
-  const r = await new AgentRunner(new ScriptedLlm([done('me parece bien')]), new NoopSandbox()).run(
-    'revisa',
-    () => {},
-    { role: REVIEWER },
-  );
+test('si el Reviewer termina sin submit_review, se le pide una vez y la salida queda null', async () => {
+  const llm = new ScriptedLlm([done('me parece bien'), done('ya te dije que me parece bien')]);
+  const { events, onEvent } = collect();
+
+  const r = await new AgentRunner(llm, new NoopSandbox()).run('revisa', onEvent, { role: REVIEWER });
+
+  assert.equal(r.reason, 'completed');
   assert.equal(r.output, null);
+  assert.equal(llm.calls, 2, 'un solo aviso, no un loop');
+  assert.deepEqual(
+    events.filter((e) => e.type === 'finish_nudged'),
+    [{ type: 'finish_nudged', tool: 'submit_review' }],
+  );
+  assert.match(String(r.transcript.at(-2)?.content), /Terminaste sin llamar a submit_review/);
+});
+
+test('el aviso funciona: el Reviewer que escribio en prosa entrega su veredicto', async () => {
+  // Como en el eval 2 (2026-11-30): gpt-oss escribe la revision y no la entrega.
+  const llm = new ScriptedLlm([
+    done('**Problemas detectados**\n1. Usa require en un proyecto ESM'),
+    roleCall('submit_review', { verdict: 'request_changes', summary: 's', comments: [{ comment: 'usar import' }] }),
+  ]);
+
+  const r = await new AgentRunner(llm, new NoopSandbox()).run('revisa', () => {}, { role: REVIEWER });
+
+  assert.deepEqual(r.output, { verdict: 'request_changes', summary: 's', comments: [{ comment: 'usar import' }] });
+});
+
+test('sin presupuesto para el aviso, el turno termina como estaba', async () => {
+  const llm = new ScriptedLlm([done('me parece bien')]);
+
+  const r = await new AgentRunner(llm, new NoopSandbox(), { maxIterations: 1 }).run('revisa', () => {}, {
+    role: REVIEWER,
+  });
+
+  assert.equal(r.reason, 'completed', 'el aviso no convierte un turno terminado en uno cortado');
+  assert.equal(llm.calls, 1);
+});
+
+test('el Developer no tiene tool de cierre: terminar con texto no dispara el aviso', async () => {
+  const llm = new ScriptedLlm([done('listo')]);
+  const { events, onEvent } = collect();
+
+  await new AgentRunner(llm, new NoopSandbox()).run('hace algo', onEvent);
+
+  assert.equal(llm.calls, 1);
+  assert.ok(!events.some((e) => e.type === 'finish_nudged'));
 });
 
 test('un Reviewer que igual pide bash no lo ejecuta', async () => {

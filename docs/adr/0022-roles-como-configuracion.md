@@ -53,7 +53,10 @@ developer#1 ─▶ reviewer#1 ─┬─ approve ──────────�
   trabajo cortado por presupuesto es gastar más en algo que no va a PR.
 - Pedir cambios sin comentarios, un veredicto inventado o no llamar a
   `submit_review` cuentan como aprobado, **y quedan registrados**. El Reviewer
-  filtra; no puede trabar el trabajo.
+  filtra; no puede trabar el trabajo. *(Modificado por el
+  [ADR 0024](0024-la-revision-en-prosa-no-se-pierde.md): si no llama a
+  `submit_review` pero escribió una revisión, ahora cuenta como pedido de
+  cambios.)*
 - Con el tope de rondas, el PR se abre igual y lleva los comentarios
   pendientes. **DONE lo sigue decidiendo CI** (ADR 0007).
 

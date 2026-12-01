@@ -14,20 +14,39 @@ export interface Review {
   verdict: ReviewVerdict;
   summary: string;
   comments: ReviewComment[];
-  /** El Reviewer no llamó a submit_review: no hay veredicto real. */
+  /** El Reviewer no llamó a submit_review ni dejó texto: no hay revisión. */
   missing?: boolean;
+  /**
+   * No llamó a submit_review pero escribió su revisión como texto (ADR 0024):
+   * se toma como pedido de cambios, con la prosa como comentario.
+   */
+  fromProse?: boolean;
 }
 
 /** Más que esto en un comentario es ruido para el Developer y para el PR. */
 const MAX_COMMENTS = 10;
 const MAX_COMMENT_CHARS = 500;
+/** La prosa trae varios problemas juntos: entra más que en un comentario. */
+const MAX_PROSE_CHARS = 2_000;
 
 /**
  * Lo que llegó en los argumentos de submit_review, validado. El modelo puede
  * mandar cualquier cosa: un veredicto desconocido o pedir cambios sin decir
  * cuáles no puede frenar el trabajo.
+ *
+ * Sin argumentos, `prose` es lo que el Reviewer escribió como texto. En el
+ * eval 2 (spec 008) eran objeciones reales que se tomaban como aprobación:
+ * ahora vuelven al Developer como pedido de cambios (ADR 0024).
  */
-export function parseReview(args: Record<string, unknown> | null): Review {
+export function parseReview(args: Record<string, unknown> | null, prose?: string | null): Review {
+  if (!args && prose?.trim()) {
+    return {
+      verdict: 'request_changes',
+      summary: 'El Reviewer escribió su revisión como texto, sin submit_review.',
+      comments: [{ comment: prose.trim().slice(0, MAX_PROSE_CHARS) }],
+      fromProse: true,
+    };
+  }
   if (!args) {
     return {
       verdict: 'approve',

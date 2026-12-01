@@ -105,7 +105,7 @@ export async function developWithReview(input: DevelopInput): Promise<DevelopOut
       );
       // Un Reviewer cortado por presupuesto no frena el PR: CI decide.
       if (reviewed.reason !== 'completed') break;
-      const verdict = parseReview(reviewed.output ?? null);
+      const verdict = parseReview(reviewed.output ?? null, proseOf(reviewed));
       await persist({ type: 'review', round, ...verdict });
       if (verdict.verdict === 'approve' || round === review.maxRounds) break;
 
@@ -118,4 +118,17 @@ export async function developWithReview(input: DevelopInput): Promise<DevelopOut
   }
 
   return { result, totals, reviewRounds };
+}
+
+/**
+ * Lo que el Reviewer escribió al cerrar cada turno sin tool calls: antes y
+ * después del aviso del ADR 0024. Los textos que acompañan una tool call son
+ * narración ("voy a correr los tests"), no revisión.
+ */
+function proseOf(result: AgentResult): string {
+  return result.transcript
+    .filter((m) => m.role === 'assistant' && !m.toolCalls?.length && typeof m.content === 'string')
+    .map((m) => (m.content as string).trim())
+    .filter(Boolean)
+    .join('\n\n');
 }
