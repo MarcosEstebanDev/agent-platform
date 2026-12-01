@@ -303,6 +303,10 @@ export function narrateRunEvent(run: RunInfo, n: number, ev: RunEvent): ConsoleL
       ];
     }
 
+    // ADR 0030: terminó el turno sin decir ni hacer nada.
+    case 'silence_nudged':
+      return [{ ...base, icon: '🤐', text: 'El agente cortó su turno sin decir nada: se le pidió que siga o que explique', tone: 'warn' }];
+
     case 'finish_nudged':
       return [{
         ...base,

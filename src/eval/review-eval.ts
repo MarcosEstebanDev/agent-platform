@@ -26,6 +26,7 @@ import { join } from 'node:path';
 import { developWithReview } from '../application/develop-with-review.js';
 import type { AgentEvent } from '../domain/agent-runner.js';
 import { LlmUnavailableError, type LlmPort } from '../domain/ports/llm.port.js';
+import { parseQaOutput } from '../domain/qa.js';
 import { composeTask } from '../domain/ticket.js';
 import { describeWorkspace } from '../domain/workspace.js';
 import { OpenAiCompatibleAdapter } from '../infrastructure/llm/openai-compatible.adapter.js';
@@ -59,6 +60,8 @@ interface RunResult {
   error?: string;
   /** La cola de la salida de los tests ocultos: el por que de un ❌. */
   hiddenOutput?: string;
+  /** Que tests ocultos fallaron y por que (el mismo parser TAP que QA). */
+  hiddenFailures?: Array<{ name: string; detail: string }>;
   /** Lo ultimo que escribio cada rol: el por que de un "sin veredicto". */
   lastTexts?: string[];
   at: string;
@@ -136,7 +139,7 @@ async function runCase(name: string, mode: Mode, archive: Uint8Array, ref: strin
     await sandbox.writeFile('/workspace/.eval-hidden/hidden.test.mjs', hidden);
     // El archivo explicito: con Node 22, `node --test <carpeta>` no entra a
     // la carpeta y el eval daba ❌ sin haber corrido un solo test.
-    const r = await sandbox.exec('node --test .eval-hidden/hidden.test.mjs 2>&1');
+    const r = await sandbox.exec('node --test --test-reporter=tap .eval-hidden/hidden.test.mjs 2>&1');
     const pass = /# pass (\d+)/.exec(r.stdout)?.[1] ?? /ℹ pass (\d+)/.exec(r.stdout)?.[1] ?? '?';
     const total = /# tests (\d+)/.exec(r.stdout)?.[1] ?? /ℹ tests (\d+)/.exec(r.stdout)?.[1] ?? '?';
     return {
@@ -150,6 +153,7 @@ async function runCase(name: string, mode: Mode, archive: Uint8Array, ref: strin
       tokens: out.totals.input + out.totals.output,
       seconds: Math.round((Date.now() - startedAt) / 1000),
       hiddenOutput: r.stdout.slice(-2000),
+      hiddenFailures: parseQaOutput(r.stdout).failures,
       lastTexts: texts.slice(-3),
     };
   } catch (err) {

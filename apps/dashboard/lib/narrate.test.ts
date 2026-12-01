@@ -228,3 +228,9 @@ test('los estados de la épica se narran: plan, aprobación, rechazo y DONE por 
   assert.match(st('DELEGATED', 'DONE'), /todos los tickets hijos terminaron/);
   assert.match(st('CHECKS_PASSED', 'DONE'), /CI aprobó/);
 });
+
+test('el turno mudo se narra como aviso (ADR 0030)', () => {
+  const [line] = narrateRunEvent(RUN, 1, { seq: 1, type: 'silence_nudged', payload: {}, at: AT });
+  assert.match(line!.text, /sin decir nada/);
+  assert.equal(line!.tone, 'warn');
+});

@@ -1,0 +1,1 @@
+`legacyDouble` vive en src/legacy.js, pero va a seguir usándose. Movela a src/math.js con el nombre `double` (misma lógica: devuelve n * 2), y borrá src/legacy.js y test/legacy.test.js. Su test pasa a test/math.test.js, adaptado al nombre nuevo. `sum` y su test no cambian. Corré npm test y verificá que pase.
