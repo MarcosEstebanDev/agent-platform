@@ -15,6 +15,7 @@
     "run": "tsx --env-file=.env src/run.ts",
     "api": "tsx --env-file=.env src/api/main.ts",
     "worker": "tsx --env-file=.env src/worker/main.ts",
+    "worker:railway": "tsx --env-file=.env --env-file=.env.railway src/worker/main.ts",
     "dlq": "tsx --env-file=.env src/dlq.ts",
     "dashboard": "npm --prefix apps/dashboard run dev",
     "dashboard:install": "npm --prefix apps/dashboard install",
@@ -22,7 +23,7 @@
     "typecheck": "tsc --noEmit",
     "eval:review": "tsx --env-file=.env src/eval/review-eval.ts",
     "test:docker": "node --import tsx --test --test-concurrency=1 src/infrastructure/sandbox/*.it.ts",
-    "test": "node --import tsx --test src/domain/*.test.ts src/application/*.test.ts src/infrastructure/sandbox/*.test.ts src/infrastructure/github/*.test.ts src/infrastructure/llm/*.test.ts src/api/*.test.ts apps/dashboard/lib/*.test.ts"
+    "test": "node --import tsx --test src/domain/*.test.ts src/application/*.test.ts src/infrastructure/sandbox/*.test.ts src/infrastructure/github/*.test.ts src/infrastructure/llm/*.test.ts src/infrastructure/queue/*.test.ts src/api/*.test.ts apps/dashboard/lib/*.test.ts"
   },
   "devDependencies": {
     "@types/node": "^26.2.0",

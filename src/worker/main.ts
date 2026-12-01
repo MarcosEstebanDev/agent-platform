@@ -26,6 +26,7 @@ import {
   RUNS_QUEUE,
   type RunTicketJobData,
 } from '../infrastructure/queue/bullmq-queue.adapter.js';
+import { redactUrl } from '../infrastructure/queue/redact-url.js';
 
 /**
  * El worker. Composition root del proceso que hace el trabajo pesado.
@@ -193,7 +194,7 @@ const gatesPoll = setInterval(() => {
 }, gatesPollMs);
 
 console.log(`Worker escuchando la cola "${RUNS_QUEUE}"`);
-console.log(`  redis:        ${redisUrl}`);
+console.log(`  redis:        ${redactUrl(redisUrl)}`);
 console.log(`  modelo:       ${llm.modelName}`);
 {
   const review = readReviewConfig();

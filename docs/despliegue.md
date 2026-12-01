@@ -53,20 +53,23 @@ El `api` aplica las migraciones al arrancar (`prisma migrate deploy`).
 
 ## Worker
 
-En la máquina con Docker, un `.env` con:
+En la máquina con Docker, el `.env` de siempre (`LLM_*`, `LLM_FALLBACK_*`,
+`GITHUB_*`, `SANDBOX_*`) más un `.env.railway` que pisa solo la base y la cola
+(está en `.gitignore`):
 
 ```
 DATABASE_URL=<URL pública (TCP proxy) del Postgres de Railway>
 REDIS_URL=<URL pública (TCP proxy) del Redis de Railway>
-# + LLM_*, LLM_FALLBACK_*, GITHUB_*, SANDBOX_* como en local
 ```
 
-y `npm run worker`. Los secretos del LLM y del PAT los necesitan **los dos**:
+y `npm run worker:railway`. Así el mismo `.env` sirve para desarrollar en
+local (`npm run worker`) y para atender la demo, sin editarlo cada vez. La
+decisión y sus riesgos están en el [ADR 0025](adr/0025-worker-local-contra-railway.md). Los secretos del LLM y del PAT los necesitan **los dos**:
 la API (preflight y PRs reintentados desde la API) y el worker.
 
 ## Webhook de GitHub
 
 Con la API pública, en el repo destino: *Settings → Webhooks*, URL
-`https://<api>/webhooks/github`, eventos *Check suites* y *Check runs*, y el
+`https://<api>/webhooks/github`, evento *Check suites* (la API solo lee `check_suite`), y el
 mismo secreto que `GITHUB_WEBHOOK_SECRET`. Así el `DONE` llega en segundos en
 vez de esperar al poller de 60 s.
