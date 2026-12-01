@@ -18,7 +18,12 @@ import type {
   WorkspaceExport,
   WorkspaceFile,
 } from '../../domain/ports/sandbox.port.js';
-import type { Ticket, TicketDelivery, TicketStatus } from '../../domain/ticket.js';
+import {
+  assertTransition,
+  type Ticket,
+  type TicketDelivery,
+  type TicketStatus,
+} from '../../domain/ticket.js';
 
 export class PrismaTicketRepository implements TicketRepositoryPort {
   constructor(private readonly prisma: PrismaClient) {}
@@ -88,6 +93,10 @@ export class PrismaTicketRepository implements TicketRepositoryPort {
     expectedFrom: TicketStatus,
     to: TicketStatus,
   ): Promise<Ticket | null> {
+    // La lista blanca la aplicaba solo el repo de los tests: en producción,
+    // un caso de uso con un bug podía hacer una transición prohibida sin que
+    // nada lo frenara. Lanza ANTES de tocar la base.
+    assertTransition(expectedFrom, to);
     return this.prisma.$transaction(async (tx) => {
       const { count } = await tx.ticket.updateMany({
         where: { id, status: expectedFrom },
