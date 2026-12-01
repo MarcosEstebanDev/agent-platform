@@ -9,8 +9,10 @@ import type {
 import { composeTask, type Ticket } from '../domain/ticket.js';
 import { describeWorkspace } from '../domain/workspace.js';
 import {
+  DEFAULT_QA,
   DEFAULT_REVIEW,
   developWithReview,
+  type QaConfig,
   type ReviewConfig,
 } from './develop-with-review.js';
 import { VcsError } from '../domain/ports/vcs.port.js';
@@ -19,7 +21,7 @@ import type {
   OpenPullRequestUseCase,
 } from './open-pull-request.use-case.js';
 
-export { DEFAULT_REVIEW, type ReviewConfig } from './develop-with-review.js';
+export { DEFAULT_QA, DEFAULT_REVIEW, type QaConfig, type ReviewConfig } from './develop-with-review.js';
 
 /** Qué sobrevivió al sandbox. Se informa aunque la extracción haya fallado. */
 export interface ArtifactOutcome {
@@ -71,6 +73,7 @@ export class RunTicketUseCase {
     /** Techos de la extraccion. Ver SandboxPort.exportFiles. */
     private readonly exportOptions: ExportOptions = {},
     private readonly review: ReviewConfig = DEFAULT_REVIEW,
+    private readonly qa: QaConfig = DEFAULT_QA,
   ) {}
 
   async execute(
@@ -206,6 +209,7 @@ export class RunTicketUseCase {
         budget: this.budget,
         startedAt: runStartedAt,
         review: this.review,
+        qa: this.qa,
         task: composeTask(claimed.task, claimed.gateFeedback, workspace),
         ticketTask: claimed.task,
         seededFiles: seeded.files,

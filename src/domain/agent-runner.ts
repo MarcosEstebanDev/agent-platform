@@ -6,6 +6,7 @@ import {
   type LlmToolDefinition,
 } from './ports/llm.port.js';
 import type { SandboxPort } from './ports/sandbox.port.js';
+import type { QaFailure } from './qa.js';
 import type { ReviewComment, ReviewVerdict } from './review.js';
 import { DEVELOPER, SEED_ORIGINAL, type AgentRole, type RoleName } from './roles.js';
 import { workspaceRelative } from './workspace.js';
@@ -41,7 +42,24 @@ export type AgentEvent =
    */
   | { type: 'workspace_seeded'; ref: string; files: number }
   /** Empieza un rol (ADR 0022): la consola y el PR separan dev de review. */
-  | { type: 'phase'; role: RoleName; round: number }
+  | {
+      type: 'phase';
+      role: RoleName;
+      round: number;
+      /** Por qué vuelve el Developer: lo pidió el Reviewer o fallaron los tests de QA. */
+      cause?: 'review' | 'qa';
+    }
+  /** QA entregó sus tests de aceptación (ADR 0026). Sin el código: el Developer no los ve. */
+  | { type: 'qa_tests'; files: string[]; summary: string; missing?: boolean }
+  /** Resultado de los tests de QA sobre el trabajo del Developer en una ronda. */
+  | {
+      type: 'qa';
+      round: number;
+      total: number;
+      passed: number;
+      failed: number;
+      failures: QaFailure[];
+    }
   /** El veredicto del Reviewer en una ronda. */
   | {
       type: 'review';
@@ -331,6 +349,12 @@ export class AgentRunner {
         }
         case 'write_file': {
           const path = String(args.path);
+          if (role.writableRoot && !isUnder(path, role.writableRoot)) {
+            return {
+              ok: false,
+              text: `Error: el rol ${role.name} solo puede escribir dentro de ${role.writableRoot}/`,
+            };
+          }
           const rel = workspaceRelative(path);
           // Barandilla, no frontera: con bash se puede escribir igual. Apunta
           // al error que se vio en la verificacion real, que fue reescribir
@@ -379,6 +403,22 @@ export class AgentRunner {
       return { ok: false, text: `Error ejecutando ${name}: ${msg}` };
     }
   }
+}
+
+/**
+ * Si `path` queda dentro de `root` una vez normalizado. Un `..` no sirve para
+ * salir: QA no puede escribir codigo aunque lo intente (ADR 0026).
+ */
+export function isUnder(path: string, root: string): boolean {
+  if (!path.startsWith('/')) return false;
+  const parts: string[] = [];
+  for (const seg of path.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') parts.pop();
+    else parts.push(seg);
+  }
+  const base = root.replace(/\/+$/, '');
+  return `/${parts.join('/')}`.startsWith(`${base}/`);
 }
 
 /** El aviso a un rol que termino sin entregar su resultado (ADR 0024). */

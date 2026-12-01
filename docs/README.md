@@ -38,6 +38,8 @@ Una spec puede describir algo que todavía no existe; un ADR nunca.
 | [0022](adr/0022-roles-como-configuracion.md) | Los roles son configuración del mismo loop, y el Reviewer no escribe | Aceptada |
 | [0023](adr/0023-tool-calls-embebidos-en-prosa.md) | Tool calls embebidos en prosa | Aceptada |
 | [0024](adr/0024-la-revision-en-prosa-no-se-pierde.md) | La revisión en prosa no se pierde | Aceptada |
+| [0025](adr/0025-worker-local-contra-railway.md) | El worker corre en una máquina con Docker, contra la base y la cola de Railway | Aceptada |
+| [0026](adr/0026-qa-escribe-antes-y-a-ciegas.md) | QA escribe los tests antes del código, y el Developer no los ve | Aceptada |
 
 ## Comportamiento (Spec)
 
@@ -51,6 +53,7 @@ Una spec puede describir algo que todavía no existe; un ADR nunca.
 | [006](specs/006-el-agente-ve-el-repo.md) | El agente ve el repo | 3b | Implementada |
 | [007](specs/007-dependencias-sin-red.md) | Dependencias sin darle red al agente | 3c | Implementada |
 | [008](specs/008-reviewer.md) | Reviewer antes del PR | 4a | Implementada |
+| [009](specs/009-qa.md) | QA: tests de aceptación que el Developer no ve | 4b | Implementada |
 
 ## Cómo leer esto
 

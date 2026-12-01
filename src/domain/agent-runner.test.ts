@@ -462,3 +462,50 @@ test('texto que solo menciona JSON no es una salida', async () => {
   assert.deepEqual(jsonObjectIn('```json\n{"verdict": "approve"}\n```'), { verdict: 'approve' });
   assert.equal(jsonObjectIn('[1, 2]'), null);
 });
+
+// ─── QA (fase 4b, ADR 0026) ─────────────────────────────────────────────────
+
+import { isUnder } from './agent-runner.js';
+import { QA } from './roles.js';
+
+test('QA recibe read_file, write_file y submit_qa: sin bash ni run_tests', async () => {
+  const offered: string[][] = [];
+  const llm: LlmPort = {
+    modelName: 'spy',
+    async complete({ tools }) {
+      offered.push(tools.map((t) => t.name));
+      return roleCall('submit_qa', { summary: 'cubre todo' });
+    },
+  };
+  const r = await new AgentRunner(llm, new NoopSandbox()).run('tarea', () => {}, { role: QA });
+
+  assert.deepEqual(offered[0], ['read_file', 'write_file', 'submit_qa']);
+  assert.deepEqual(r.output, { summary: 'cubre todo' });
+});
+
+test('QA solo escribe dentro de su directorio, ni con ..', async () => {
+  const sandbox = new NoopSandbox();
+  const result = await new AgentRunner(
+    new ScriptedLlm([
+      roleCall('write_file', { path: '/workspace/src/clamp.js', content: 'trampa' }),
+      roleCall('write_file', { path: '/workspace/.qa-acceptance/../src/clamp.js', content: 'trampa' }),
+      roleCall('write_file', { path: '/workspace/.qa-acceptance/clamp.test.mjs', content: 'test' }),
+      roleCall('submit_qa', { summary: 'ok' }),
+    ]),
+    sandbox,
+  ).run('tarea', () => {}, { role: QA, seededFiles: ['src/clamp.js'] });
+
+  assert.deepEqual(sandbox.writes, ['/workspace/.qa-acceptance/clamp.test.mjs']);
+  const errors = result.transcript.filter((m) => m.role === 'tool' && /solo puede escribir dentro/.test(String(m.content)));
+  assert.equal(errors.length, 2);
+});
+
+test('isUnder normaliza la ruta antes de comparar', () => {
+  const root = '/workspace/.qa-acceptance';
+  assert.equal(isUnder('/workspace/.qa-acceptance/a.test.mjs', root), true);
+  assert.equal(isUnder('/workspace/.qa-acceptance/sub/./b.test.mjs', root), true);
+  assert.equal(isUnder('/workspace/.qa-acceptance/../src/x.js', root), false);
+  assert.equal(isUnder('/workspace/.qa-acceptance', root), false, 'el directorio mismo no es un archivo');
+  assert.equal(isUnder('/workspace/.qa-acceptance-trampa/x.js', root), false);
+  assert.equal(isUnder('.qa-acceptance/a.test.mjs', root), false, 'relativa no vale');
+});

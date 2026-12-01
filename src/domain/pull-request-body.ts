@@ -77,6 +77,24 @@ export function buildPullRequestBody(input: PullRequestBodyInput): string {
     }
   }
 
+  const qa = qaOf(events);
+  if (qa.tests || qa.runs.length > 0) {
+    // Los tests de QA no van en el PR (ADR 0026): se dice que existieron y
+    // que dieron, para que el humano sepa que hubo una verificacion mas.
+    lines.push('', '### QA', '');
+    if (qa.tests?.missing || !qa.tests?.files?.length) {
+      lines.push('- QA no dejó tests de aceptación: se siguió sin ellos');
+    } else {
+      const n = qa.tests.files.length;
+      const summary = qa.tests.summary ? ` — ${flat(qa.tests.summary, 200)}` : '';
+      lines.push(`- ${n} ${n === 1 ? 'archivo' : 'archivos'} de tests de aceptación, escritos antes del código y fuera del PR${summary}`);
+    }
+    for (const r of qa.runs) {
+      lines.push(`- Corrida ${r.round}: ${r.passed}/${r.total} tests de aceptación pasan`);
+      for (const f of r.failures ?? []) lines.push(`  - ${flat(f.name, 120)}: ${flat(f.detail, 200)}`);
+    }
+  }
+
   if (skipped.length > 0) {
     // Un PR incompleto sin explicacion es peor que uno que dice que falta.
     lines.push('', '### Quedó afuera del rescate', '');
@@ -142,6 +160,29 @@ interface ReviewEntry {
   comments: Array<{ path?: string; comment: string }>;
   missing?: boolean;
   fromProse?: boolean;
+}
+
+interface QaTestsEntry {
+  files?: string[];
+  summary?: string;
+  missing?: boolean;
+}
+
+interface QaRunEntry {
+  round: number;
+  total: number;
+  passed: number;
+  failures?: Array<{ name: string; detail: string }>;
+}
+
+/** Lo que dejo QA en la traza (ADR 0026): sus tests y cada corrida. */
+function qaOf(events: TraceEvent[]): { tests?: QaTestsEntry; runs: QaRunEntry[] } {
+  const tests = events.find((e) => e.type === 'qa_tests')?.payload as QaTestsEntry | undefined;
+  const runs = events
+    .filter((e) => e.type === 'qa')
+    .map((e) => e.payload as QaRunEntry)
+    .filter((r) => r && typeof r.round === 'number');
+  return { tests, runs };
 }
 
 /** Los veredictos del Reviewer, tal como quedaron en la traza (ADR 0022). */

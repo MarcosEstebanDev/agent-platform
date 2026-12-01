@@ -4,7 +4,8 @@ import { OpenPullRequestUseCase } from '../application/open-pull-request.use-cas
 import { ReapStaleRunsUseCase } from '../application/reap-stale-runs.use-case.js';
 import { RunTicketUseCase } from '../application/run-ticket.use-case.js';
 import { SweepOrphanSandboxesUseCase } from '../application/sweep-orphan-sandboxes.use-case.js';
-import { readReviewConfig,
+import { readQaConfig,
+  readReviewConfig,
   buildLlm,
   buildSandboxFactory,
   readBudget,
@@ -83,6 +84,7 @@ const runTicket = new RunTicketUseCase(
   undefined,
   readExportOptions(),
   readReviewConfig(),
+  readQaConfig(),
 );
 const reaper = new ReapStaleRunsUseCase(tickets, staleAfterMs);
 const janitor = new SweepOrphanSandboxesUseCase(
@@ -199,6 +201,8 @@ console.log(`  modelo:       ${llm.modelName}`);
 {
   const review = readReviewConfig();
   console.log(`  reviewer:     ${review.enabled ? `activo, hasta ${review.maxRounds} ronda(s)${review.llm ? `, con ${review.llm.modelName}` : ''} (ADR 0022)` : 'apagado (REVIEW_ENABLED=true lo prende)'}`);
+const qa = readQaConfig();
+console.log(`  qa:           ${qa.enabled ? `activo, hasta ${qa.maxRounds} corrida(s)${qa.llm ? `, con ${qa.llm.modelName}` : ''} (ADR 0026)` : 'apagado (QA_ENABLED=true lo prende)'}`);
 }
 console.log(`  concurrencia: ${concurrency}`);
 console.log(`  reaper:       cada ${reaperIntervalMs / 1000}s, umbral ${staleAfterMs / 1000}s`);

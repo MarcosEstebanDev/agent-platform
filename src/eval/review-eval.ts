@@ -1,8 +1,9 @@
 /**
- * Eval de la fase 4a (spec 008): ¿el Reviewer mejora lo que llega a CI?
+ * Eval de las fases 4a y 4b (specs 008 y 009): ¿el Reviewer o QA mejoran lo
+ * que llega a CI?
  *
- * Cada caso de eval/review/cases corre dos veces sobre el repo destino real,
- * con y sin Reviewer, usando el MISMO ciclo que la plataforma
+ * Cada caso de eval/review/cases corre en tres modos sobre el repo destino
+ * real (sin ayuda, con Reviewer, con QA), usando el MISMO ciclo que la plataforma
  * (developWithReview). Despues se copian los tests de aceptacion ocultos
  * —que el agente nunca vio— y se corren en el mismo sandbox.
  *
@@ -36,18 +37,23 @@ const CASES = join(ROOT, 'cases');
 const PROFILE = (process.env.EVAL_PROFILE ?? 'groq').replace(/[^a-z0-9-]/gi, '');
 const RESULTS = join(ROOT, 'results', PROFILE);
 
-type Mode = 'sin-reviewer' | 'con-reviewer';
+const MODES = ['sin-reviewer', 'con-reviewer', 'con-qa'] as const;
+type Mode = (typeof MODES)[number];
 
 interface RunResult {
   case: string;
   mode: Mode;
   model: string;
   reviewerModel?: string;
+  qaModel?: string;
   hiddenPassed: boolean;
   hiddenSummary: string;
   outcome: string;
   reviewRounds: number;
   verdicts: string[];
+  /** Corridas de los tests de QA y cuantos pasaron en cada una (modo con-qa). */
+  qaRounds?: number;
+  qaRuns?: string[];
   tokens: number;
   seconds: number;
   error?: string;
@@ -71,6 +77,8 @@ async function runCase(name: string, mode: Mode, archive: Uint8Array, ref: strin
   // la comparacion deja de ser entre las dos configuraciones.
   const llm = roleLlm('EVAL_DEV');
   const reviewerLlm = roleLlm('EVAL_REVIEW');
+  const qaLlm = roleLlm('EVAL_QA');
+  const qaRuns: string[] = [];
   const sandbox = new DockerSandbox({ install: 'lockfile' });
   const startedAt = Date.now();
   const verdicts: string[] = [];
@@ -82,6 +90,11 @@ async function runCase(name: string, mode: Mode, archive: Uint8Array, ref: strin
     const label =
       e.type === 'review' ? (e.missing ? 'sin-veredicto' : e.fromProse ? 'prosa→request_changes' : e.verdict) : null;
     if (label) verdicts.push(label);
+    if (e.type === 'qa') {
+      qaRuns.push(`${e.passed}/${e.total}`);
+      console.log(`    qa#${e.round} ${e.passed}/${e.total}`);
+    }
+    if (e.type === 'qa_tests') console.log(`    qa_tests ${e.files.length} archivo(s)`);
     if (e.type === 'phase' || e.type === 'review' || e.type === 'done' || e.type === 'finish_nudged') {
       console.log(`    ${e.type}${'role' in e ? ` ${e.role}#${e.round}` : ''}${label ? ` ${label}` : ''}${'reason' in e ? ` ${e.reason}` : ''}`);
     }
@@ -92,6 +105,7 @@ async function runCase(name: string, mode: Mode, archive: Uint8Array, ref: strin
     mode,
     model: llm.modelName,
     ...(mode === 'con-reviewer' ? { reviewerModel: reviewerLlm.modelName } : {}),
+    ...(mode === 'con-qa' ? { qaModel: qaLlm.modelName } : {}),
     at: new Date().toISOString(),
   };
   try {
@@ -110,6 +124,7 @@ async function runCase(name: string, mode: Mode, archive: Uint8Array, ref: strin
       budget: {},
       startedAt,
       review: { enabled: mode === 'con-reviewer', maxRounds: 2, llm: reviewerLlm },
+      qa: { enabled: mode === 'con-qa', maxRounds: 2, llm: qaLlm },
       task: composeTask(task, null, workspace),
       ticketTask: task,
       seededFiles: seeded.files,
@@ -131,6 +146,7 @@ async function runCase(name: string, mode: Mode, archive: Uint8Array, ref: strin
       outcome: out.result.reason,
       reviewRounds: out.reviewRounds,
       verdicts,
+      ...(mode === 'con-qa' ? { qaRounds: out.qaRounds, qaRuns } : {}),
       tokens: out.totals.input + out.totals.output,
       seconds: Math.round((Date.now() - startedAt) / 1000),
       hiddenOutput: r.stdout.slice(-2000),
@@ -160,7 +176,7 @@ async function runCase(name: string, mode: Mode, archive: Uint8Array, ref: strin
  * respaldo (ADR 0017).
  */
 /** El modelo de un rol: sus EVAL_<ROL>_* o, si no estan, los LLM_* de siempre. */
-function roleLlm(prefix: 'EVAL_DEV' | 'EVAL_REVIEW'): LlmPort {
+function roleLlm(prefix: 'EVAL_DEV' | 'EVAL_REVIEW' | 'EVAL_QA'): LlmPort {
   return patient(
     new OpenAiCompatibleAdapter({
       baseUrl: process.env[`${prefix}_BASE_URL`] ?? env('LLM_BASE_URL'),
@@ -189,23 +205,25 @@ function patient(llm: LlmPort): LlmPort {
 }
 
 function report(results: RunResult[]): string {
-  const modes: Mode[] = ['sin-reviewer', 'con-reviewer'];
+  const modes: Mode[] = [...MODES];
   const lines = [
-    '# Eval del Reviewer (spec 008)',
+    '# Eval del Reviewer y de QA (specs 008 y 009)',
     '',
     `Generado ${new Date().toISOString()} · perfil ${PROFILE} · Developer ${results[0]?.model ?? '?'}` +
-      ` · Reviewer ${results.find((r) => r.reviewerModel)?.reviewerModel ?? '—'} · una corrida por caso y modo.`,
+      ` · Reviewer ${results.find((r) => r.reviewerModel)?.reviewerModel ?? '—'}` +
+      ` · QA ${results.find((r) => r.qaModel)?.qaModel ?? '—'} · una corrida por caso y modo.`,
     '',
-    '| Caso | Sin Reviewer | Con Reviewer | Veredictos | Tokens (sin → con) |',
-    '|---|---|---|---|---|',
+    '| Caso | Sin ayuda | Con Reviewer | Con QA | Veredictos | QA por corrida | Tokens (sin / rev / qa) |',
+    '|---|---|---|---|---|---|---|',
   ];
   const cases = [...new Set(results.map((r) => r.case))].sort();
   for (const c of cases) {
-    const [off, on] = modes.map((m) => results.find((r) => r.case === c && r.mode === m));
+    const [off, rev, qa] = modes.map((m) => results.find((r) => r.case === c && r.mode === m));
     const cell = (r?: RunResult) =>
       !r ? '—' : r.error ? `💥 ${r.error.slice(0, 40)}` : `${r.hiddenPassed ? '✅' : '❌'} ${r.hiddenSummary}`;
     lines.push(
-      `| ${c} | ${cell(off)} | ${cell(on)} | ${on?.verdicts.join(' → ') || '—'} | ${off?.tokens ?? '—'} → ${on?.tokens ?? '—'} |`,
+      `| ${c} | ${cell(off)} | ${cell(rev)} | ${cell(qa)} | ${rev?.verdicts.join(' → ') || '—'} | ` +
+        `${qa?.qaRuns?.join(' → ') || '—'} | ${off?.tokens ?? '—'} / ${rev?.tokens ?? '—'} / ${qa?.tokens ?? '—'} |`,
     );
   }
   for (const m of modes) {
@@ -229,7 +247,7 @@ async function main() {
 
   for (const c of cases) {
     // EVAL_MODES=sin-reviewer corre solo esa mitad (ej. sin cuota para el Reviewer).
-    const modes = (['sin-reviewer', 'con-reviewer'] as Mode[]).filter(
+    const modes = MODES.filter(
       (m) => !process.env.EVAL_MODES || process.env.EVAL_MODES.split(',').includes(m),
     );
     for (const mode of modes) {

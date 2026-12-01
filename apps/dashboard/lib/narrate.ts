@@ -199,9 +199,46 @@ export function narrateRunEvent(run: RunInfo, n: number, ev: RunEvent): ConsoleL
       if (p.role === 'reviewer') {
         return [{ ...base, icon: '🔍', text: `El Reviewer revisa el cambio (ronda ${round})`, tone: 'info' }];
       }
-      return round > 1
-        ? [{ ...base, icon: '🛠️', text: `El Developer corrige lo que pidió el Reviewer (ronda ${round})`, tone: 'info' }]
-        : [{ ...base, icon: '🛠️', text: 'El Developer arranca la tarea', tone: 'muted' }];
+      if (p.role === 'qa') {
+        return [{ ...base, icon: '🧪', text: 'QA escribe tests de aceptación antes de que exista el código', tone: 'info' }];
+      }
+      if (round <= 1) return [{ ...base, icon: '🛠️', text: 'El Developer arranca la tarea', tone: 'muted' }];
+      // Trazas de antes de QA no traen cause: entonces era siempre el Reviewer.
+      const why = p.cause === 'qa' ? 'los tests de QA que fallaron' : 'lo que pidió el Reviewer';
+      return [{ ...base, icon: '🛠️', text: `El Developer corrige ${why} (ronda ${round})`, tone: 'info' }];
+    }
+
+    // Fase 4b (ADR 0026): QA y sus tests, que el Developer no ve.
+    case 'qa_tests': {
+      const files = Array.isArray(p.files) ? p.files.length : 0;
+      if (p.missing || files === 0) {
+        return [{ ...base, icon: '🧪', text: 'QA no dejó tests de aceptación: se sigue sin ellos', tone: 'warn' }];
+      }
+      const summary = p.summary ? `: ${clip(String(p.summary))}` : '';
+      return [{
+        ...base,
+        icon: '🧪',
+        text: `QA dejó ${files} ${files === 1 ? 'archivo' : 'archivos'} de tests, ocultos para el Developer${summary}`,
+        tone: 'muted',
+      }];
+    }
+
+    case 'qa': {
+      const failures = Array.isArray(p.failures) ? (p.failures as Array<{ name?: string; detail?: string }>) : [];
+      const score = `${Number(p.passed ?? 0)}/${Number(p.total ?? 0)}`;
+      if (Number(p.failed ?? 0) === 0) {
+        return [{ ...base, icon: '✅', text: `QA: pasan ${score} tests de aceptación`, tone: 'ok' }];
+      }
+      return [
+        { ...base, icon: '🧪', text: `QA: pasan ${score} tests de aceptación (corrida ${Number(p.round ?? 1)})`, tone: 'warn' },
+        ...failures.map((f, i) => ({
+          ...base,
+          key: `${base.key}-f${i}`,
+          icon: '•',
+          text: `${clip(String(f.name ?? ''))}: ${clip(String(f.detail ?? ''))}`,
+          tone: 'muted' as const,
+        })),
+      ];
     }
 
     case 'review': {

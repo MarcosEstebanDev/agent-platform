@@ -196,3 +196,21 @@ export function readReviewConfig(): { enabled: boolean; maxRounds: number; llm?:
       : {}),
   };
 }
+
+/** QA antes del Developer (ADR 0026). Mismo esquema que el Reviewer: QA_ENABLED, QA_MAX_ROUNDS, QA_LLM_*. */
+export function readQaConfig(): { enabled: boolean; maxRounds: number; llm?: LlmPort } {
+  const model = process.env.QA_LLM_MODEL;
+  return {
+    enabled: process.env.QA_ENABLED === 'true',
+    maxRounds: readInt('QA_MAX_ROUNDS') ?? 2,
+    ...(model
+      ? {
+          llm: new OpenAiCompatibleAdapter({
+            baseUrl: process.env.QA_LLM_BASE_URL ?? requireEnv('LLM_BASE_URL'),
+            apiKey: process.env.QA_LLM_API_KEY ?? requireEnv('LLM_API_KEY'),
+            model,
+          }),
+        }
+      : {}),
+  };
+}
