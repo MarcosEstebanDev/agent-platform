@@ -16,6 +16,7 @@ function ticket(overrides: Partial<Ticket>): Ticket {
     dependsOnId: null,
     baseBranch: null,
     plan: null,
+    createdById: null,
     branch: null,
     prNumber: null,
     prUrl: null,

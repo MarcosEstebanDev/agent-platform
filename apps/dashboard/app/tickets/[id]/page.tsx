@@ -18,7 +18,8 @@ import {
   type TicketCost,
 } from '@/lib/api';
 
-import { viewerIsOwner } from '@/lib/session';
+import { can } from '@/lib/roles';
+import { getViewer } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
 
@@ -50,7 +51,9 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
     notFound();
   }
 
-  const owner = await viewerIsOwner();
+  const viewer = await getViewer();
+  const canRun = can(viewer, 'ticket:run');
+  const canDecide = can(viewer, 'plan:decide');
   const enCurso = ticket.status === 'IN_PROGRESS' || ticket.status === 'ASSIGNED';
 
   return (
@@ -87,13 +90,13 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <StatusBadge status={ticket.status} />
-          {owner && isRunnable(ticket.status) && !(epic && epic.children.length > 0) ? (
+          {canRun && isRunnable(ticket.status) && !(epic && epic.children.length > 0) ? (
             <RunButton id={ticket.id} reintento={ticket.status === 'FAILED'} />
           ) : null}
         </div>
       </div>
 
-      {epic ? <EpicPanel epic={ticket} view={epic} owner={owner} childCosts={cost?.children ?? []} /> : null}
+      {epic ? <EpicPanel epic={ticket} view={epic} canDecide={canDecide} childCosts={cost?.children ?? []} /> : null}
 
       <h2>Qué está pasando</h2>
       <TicketConsole ticketId={ticket.id} status={ticket.status} />

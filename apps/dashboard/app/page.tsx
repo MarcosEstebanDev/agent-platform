@@ -1,7 +1,8 @@
 import { NewTicketForm } from '@/components/new-ticket-form';
 import { StatusBadge } from '@/components/badges';
 import { ApiUnreachableError, COLUMNS, costLabel, getMonthCost, listTickets, type MonthCost, type Ticket } from '@/lib/api';
-import { viewerIsOwner } from '@/lib/session';
+import { can } from '@/lib/roles';
+import { getViewer } from '@/lib/session';
 
 // El tablero refleja estado que cambia solo (los workers mueven tickets sin
 // que nadie navegue). Cachearlo mostraria un tablero viejo con cara de actual.
@@ -11,7 +12,7 @@ export default async function Home() {
   let tickets: Ticket[] = [];
   let month: MonthCost | null = null;
   let error: string | null = null;
-  const owner = await viewerIsOwner();
+  const canCreate = can(await getViewer(), 'ticket:create');
 
   try {
     tickets = await listTickets();
@@ -38,7 +39,7 @@ export default async function Home() {
         worker lo ejecuta en un container aislado, y todo queda registrado.
       </p>
 
-      {owner ? (
+      {canCreate ? (
         <NewTicketForm />
       ) : (
         <p className="demo-box">

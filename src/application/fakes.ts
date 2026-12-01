@@ -1,3 +1,10 @@
+import type { UserRole } from '../domain/auth.js';
+import type {
+  InvitationRecord,
+  SecretsPort,
+  UserRecord,
+  UserRepositoryPort,
+} from '../domain/ports/user-repository.port.js';
 import type { DateRange, StatusTransition } from '../domain/ticket-calendar.js';
 import type { AgentEvent } from '../domain/agent-runner.js';
 import type { LlmPort, LlmResponse } from '../domain/ports/llm.port.js';
@@ -90,6 +97,7 @@ export class FakeTicketRepository implements TicketRepositoryPort {
       dependsOnId: null,
       baseBranch: null,
       plan: null,
+      createdById: null,
       branch: null,
       prNumber: null,
       prUrl: null,
@@ -130,9 +138,10 @@ export class FakeTicketRepository implements TicketRepositoryPort {
       kind: input.kind ?? 'TASK',
       parentId: input.parentId ?? null,
       dependsOnId: input.dependsOnId ?? null,
+      createdById: input.createdById ?? null,
     };
     this.tickets.set(ticket.id, ticket);
-    this.record(ticket.id, { type: 'created', title: input.title });
+    this.record(ticket.id, { type: 'created', title: input.title, ...(input.createdByName ? { by: input.createdByName } : {}) });
     return ticket;
   }
 
@@ -153,6 +162,10 @@ export class FakeTicketRepository implements TicketRepositoryPort {
 
   async listChildren(parentId: string): Promise<Ticket[]> {
     return [...this.tickets.values()].filter((t) => t.parentId === parentId);
+  }
+
+  async recordHistory(ticketId: string, event: TicketHistoryEvent): Promise<void> {
+    this.record(ticketId, event);
   }
 
   async savePlan(id: string, plan: string): Promise<Ticket | null> {
@@ -627,4 +640,89 @@ export function toolResponse(
     stopReason: 'tool_calls',
     usage: tokens,
   };
+}
+
+// ─── Usuarios (ADR 0033) ────────────────────────────────────────────────────
+
+export class FakeUserRepository implements UserRepositoryPort {
+  readonly users = new Map<string, UserRecord>();
+  readonly sessions = new Map<string, { userId: string; expiresAt: Date }>();
+  readonly invitations = new Map<string, InvitationRecord & { tokenHash: string }>();
+  private n = 0;
+
+  async findByEmail(email: string) {
+    return [...this.users.values()].find((u) => u.email === email) ?? null;
+  }
+  async findById(id: string) {
+    return this.users.get(id) ?? null;
+  }
+  async create(input: { organizationId: string; email: string; name: string; role: UserRole; passwordHash: string }) {
+    const user: UserRecord = { id: `U-${++this.n}`, failedLogins: 0, lockedUntil: null, createdAt: new Date(), ...input };
+    this.users.set(user.id, user);
+    return user;
+  }
+  async list(organizationId: string) {
+    return [...this.users.values()].filter((u) => u.organizationId === organizationId);
+  }
+  async updateRole(id: string, role: UserRole) {
+    const u = this.users.get(id);
+    if (u) this.users.set(id, { ...u, role });
+  }
+  async recordFailedLogin(id: string, lockUntil: Date | null) {
+    const u = this.users.get(id);
+    if (u) this.users.set(id, { ...u, failedLogins: u.failedLogins + 1, lockedUntil: lockUntil ?? u.lockedUntil });
+  }
+  async resetFailedLogins(id: string) {
+    const u = this.users.get(id);
+    if (u) this.users.set(id, { ...u, failedLogins: 0, lockedUntil: null });
+  }
+  async createSession(input: { userId: string; tokenHash: string; expiresAt: Date }) {
+    this.sessions.set(input.tokenHash, { userId: input.userId, expiresAt: input.expiresAt });
+  }
+  async findSession(tokenHash: string) {
+    const s = this.sessions.get(tokenHash);
+    const user = s && this.users.get(s.userId);
+    return s && user ? { expiresAt: s.expiresAt, user } : null;
+  }
+  async deleteSession(tokenHash: string) {
+    this.sessions.delete(tokenHash);
+  }
+  async createInvitation(input: {
+    organizationId: string;
+    email: string;
+    role: UserRole;
+    tokenHash: string;
+    invitedById: string | null;
+    expiresAt: Date;
+  }) {
+    const inv = { id: `I-${++this.n}`, acceptedAt: null, ...input };
+    this.invitations.set(input.tokenHash, inv);
+    return inv;
+  }
+  async findInvitation(tokenHash: string) {
+    return this.invitations.get(tokenHash) ?? null;
+  }
+  async markInvitationAccepted(id: string) {
+    const inv = [...this.invitations.values()].find((i) => i.id === id);
+    if (!inv || inv.acceptedAt) return false;
+    inv.acceptedAt = new Date();
+    return true;
+  }
+}
+
+/** Secretos de mentira y rápidos: los de verdad se prueban en node-secrets.test.ts. */
+export class FakeSecrets implements SecretsPort {
+  private n = 0;
+  async hashPassword(password: string) {
+    return `hash:${password}`;
+  }
+  async verifyPassword(password: string, hash: string) {
+    return hash === `hash:${password}`;
+  }
+  newToken() {
+    return `token-${++this.n}`;
+  }
+  hashToken(token: string) {
+    return `h(${token})`;
+  }
 }

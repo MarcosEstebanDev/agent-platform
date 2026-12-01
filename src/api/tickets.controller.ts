@@ -24,6 +24,8 @@ import { parseRange } from '../domain/ticket-calendar.js';
 import type { TicketRepositoryPort } from '../domain/ports/ticket-repository.port.js';
 import type { TicketStatus } from '../domain/ticket.js';
 import { readPlan } from '../domain/epic.js';
+import { CurrentActor, Requires } from './access.js';
+import { actorName, type Actor } from '../domain/auth.js';
 import {
   APPROVE_EPIC_PLAN,
   EDIT_EPIC_PLAN,
@@ -59,7 +61,8 @@ export class TicketsController {
   ) {}
 
   @Post()
-  async create(@Body() body: { title?: unknown; task?: unknown; kind?: unknown }) {
+  @Requires('ticket:create')
+  async create(@CurrentActor() actor: Actor | null, @Body() body: { title?: unknown; task?: unknown; kind?: unknown }) {
     const title = typeof body?.title === 'string' ? body.title.trim() : '';
     const task = typeof body?.task === 'string' ? body.task.trim() : '';
     if (!title || !task) {
@@ -69,7 +72,14 @@ export class TicketsController {
       throw new BadRequestException('"kind" tiene que ser TASK o EPIC');
     }
     // Los hijos de una épica los crea la aprobación del plan, no la API.
-    return this.tickets.create({ title, task, kind: body?.kind === 'EPIC' ? 'EPIC' : 'TASK' });
+    return this.tickets.create({
+      title,
+      task,
+      kind: body?.kind === 'EPIC' ? 'EPIC' : 'TASK',
+      // Auditoría (ADR 0033): quién lo creó. Con la API key queda sin usuario.
+      ...(actor?.kind === 'user' ? { createdById: actor.id } : {}),
+      createdByName: actorName(actor),
+    });
   }
 
   @Get()
@@ -104,6 +114,7 @@ export class TicketsController {
    * Ahora el progreso se sigue por GET /tickets/:id/runs.
    */
   @Post(':id/run')
+  @Requires('ticket:run')
   @HttpCode(202)
   async run(@Param('id') id: string) {
     const result = await this.enqueueTicket.execute(id);
@@ -133,24 +144,27 @@ export class TicketsController {
 
   /** Una persona aprueba el plan: recién ahí se crean y arrancan los hijos. */
   @Post(':id/plan/approve')
-  async approve(@Param('id') id: string) {
-    return epicResponse(await this.approvePlan.execute(id));
+  @Requires('plan:decide')
+  async approve(@CurrentActor() actor: Actor | null, @Param('id') id: string) {
+    return epicResponse(await this.approvePlan.execute(id, actorName(actor)));
   }
 
   /** Una persona corrige el plan antes de aprobarlo. Se valida igual que el del Tech Lead. */
   @Post(':id/plan')
-  async edit(@Param('id') id: string, @Body() body: unknown) {
+  @Requires('plan:decide')
+  async edit(@CurrentActor() actor: Actor | null, @Param('id') id: string, @Body() body: unknown) {
     if (typeof body !== 'object' || body === null) throw new BadRequestException('Se espera el plan como JSON');
-    const result = await this.editPlan.execute(id, body as Record<string, unknown>);
+    const result = await this.editPlan.execute(id, body as Record<string, unknown>, actorName(actor));
     if (!result.ok && result.reason === 'invalid_plan') throw new BadRequestException(result.detail);
     return epicResponse(result);
   }
 
   /** Una persona rechaza el plan: el Tech Lead vuelve a planificar con el motivo. */
   @Post(':id/plan/reject')
-  async reject(@Param('id') id: string, @Body() body: { feedback?: unknown }) {
+  @Requires('plan:decide')
+  async reject(@CurrentActor() actor: Actor | null, @Param('id') id: string, @Body() body: { feedback?: unknown }) {
     const feedback = typeof body?.feedback === 'string' ? body.feedback : '';
-    return epicResponse(await this.rejectPlan.execute(id, feedback));
+    return epicResponse(await this.rejectPlan.execute(id, feedback, actorName(actor)));
   }
 
   @Get(':id/runs')

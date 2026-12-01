@@ -4,27 +4,35 @@ import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { API_URL, ApiUnreachableError, type Ticket } from '@/lib/api';
-import { OWNER_COOKIE, passwordMatches, sessionToken } from '@/lib/owner';
-import { viewerIsOwner } from '@/lib/session';
+import { can, type Permission } from '@/lib/roles';
+import { getViewer, SESSION_COOKIE, sessionToken } from '@/lib/session';
 
 /**
  * Server Actions: las escrituras salen del servidor de Next, no del navegador.
  *
- * Consecuencia practica: la API nunca queda expuesta al cliente. La API key
- * vive aca, del lado del servidor, y nunca llega al bundle. Y cada accion
- * vuelve a preguntar si el que la dispara es el dueño: esconder el boton no
- * alcanza, una server action se puede invocar a mano.
+ * Cada acción viaja a la API con el token de sesión del usuario (ADR 0033),
+ * y la API decide con su rol. Además, cada acción vuelve a chequear el
+ * permiso acá: esconder el botón no alcanza, una server action se puede
+ * invocar a mano. Y la API lo vuelve a chequear, que es lo que vale.
  */
 
 export interface ActionState {
   error?: string;
 }
 
-const DEMO = 'Modo demo: solo lectura. Entrá para crear o correr tickets.';
+const DEMO = 'Modo demo: solo lectura. Entrá con tu usuario para crear o correr tickets.';
+
+/** Null si el usuario puede; el mensaje de error si no. */
+async function denied(permission: Permission): Promise<string | null> {
+  const viewer = await getViewer();
+  if (!viewer) return DEMO;
+  return can(viewer, permission) ? null : 'Tu rol no puede hacer esto.';
+}
 
 async function post(path: string, body?: unknown): Promise<Response> {
   const headers: Record<string, string> = body ? { 'Content-Type': 'application/json' } : {};
-  if (process.env.API_KEY) headers.Authorization = `Bearer ${process.env.API_KEY}`;
+  const token = await sessionToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
   try {
     return await fetch(`${API_URL}${path}`, {
       method: 'POST',
@@ -41,7 +49,8 @@ export async function createTicket(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  if (!(await viewerIsOwner())) return { error: DEMO };
+  const no = await denied('ticket:create');
+  if (no) return { error: no };
   const title = String(formData.get('title') ?? '').trim();
   const task = String(formData.get('task') ?? '').trim();
   const kind = formData.get('epic') ? 'EPIC' : 'TASK';
@@ -67,7 +76,8 @@ export async function runTicket(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  if (!(await viewerIsOwner())) return { error: DEMO };
+  const no = await denied('ticket:run');
+  if (no) return { error: no };
   const id = String(formData.get('id') ?? '');
 
   try {
@@ -99,7 +109,8 @@ export async function approvePlan(_prev: ActionState, formData: FormData): Promi
  * igual que el del Tech Lead.
  */
 export async function editPlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  if (!(await viewerIsOwner())) return { error: DEMO };
+  const no = await denied('plan:decide');
+  if (no) return { error: no };
   const id = String(formData.get('id') ?? '');
   const count = Number(formData.get('count') ?? 0);
   const subtickets = [];
@@ -131,7 +142,8 @@ export async function rejectPlan(_prev: ActionState, formData: FormData): Promis
 }
 
 async function planDecision(id: string, decision: 'approve' | 'reject', feedback?: string): Promise<ActionState> {
-  if (!(await viewerIsOwner())) return { error: DEMO };
+  const no = await denied('plan:decide');
+  if (no) return { error: no };
   try {
     const res = await post(`/tickets/${id}/plan/${decision}`, feedback ? { feedback } : undefined);
     if (!res.ok) return { error: `La API respondio ${res.status}: ${await res.text()}` };
@@ -151,30 +163,104 @@ function mensaje(err: unknown): string {
 }
 
 /**
- * Entrar como dueño. La cookie guarda un HMAC de la contraseña, no la
- * contraseña (lib/owner.ts). Un segundo de espera ante un error: no frena a
- * un atacante decidido, pero si a un script que prueba miles por minuto.
+ * Entrar con email y contraseña (ADR 0033). La API valida y devuelve un token
+ * opaco; acá se guarda en una cookie httpOnly. La traba por intentos fallidos
+ * la aplica la API, por usuario.
  */
 export async function login(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  const password = process.env.DASHBOARD_PASSWORD || undefined;
-  const given = String(formData.get('password') ?? '');
-  if (!passwordMatches(given, password)) {
-    await new Promise((r) => setTimeout(r, 1000));
-    return { error: password ? 'Contraseña incorrecta.' : 'El login no está configurado.' };
+  const email = String(formData.get('email') ?? '').trim();
+  const password = String(formData.get('password') ?? '');
+  if (!email || !password) return { error: 'Email y contraseña son obligatorios.' };
+  let session: { token: string; expiresAt: string };
+  try {
+    const res = await post('/auth/login', { email, password });
+    if (res.status === 401) return { error: errorText(await res.text(), 'Email o contraseña incorrectos.') };
+    if (!res.ok) return { error: `La API respondio ${res.status}` };
+    session = (await res.json()) as { token: string; expiresAt: string };
+  } catch (err) {
+    return { error: mensaje(err) };
   }
   const jar = await cookies();
-  jar.set(OWNER_COOKIE, sessionToken(password!), {
+  jar.set(SESSION_COOKIE, session.token, {
     httpOnly: true,
     sameSite: 'lax',
     secure: process.env.NODE_ENV === 'production',
     path: '/',
-    maxAge: 60 * 60 * 24 * 30,
+    expires: new Date(session.expiresAt),
   });
   redirect('/');
 }
 
 export async function logout(): Promise<void> {
+  try {
+    await post('/auth/logout');
+  } catch {
+    /* si la API no responde, igual se borra la cookie */
+  }
   const jar = await cookies();
-  jar.delete(OWNER_COOKIE);
+  jar.delete(SESSION_COOKIE);
   redirect('/');
+}
+
+export interface InviteState extends ActionState {
+  /** El link se muestra una sola vez: la API guarda solo su hash. */
+  link?: string;
+}
+
+/** Un Tech Lead invita (ADR 0033). Sin mail: el link se copia y se pasa a mano. */
+export async function inviteUser(_prev: InviteState, formData: FormData): Promise<InviteState> {
+  const no = await denied('users:manage');
+  if (no) return { error: no };
+  const email = String(formData.get('email') ?? '').trim();
+  const role = String(formData.get('role') ?? 'DEV');
+  try {
+    const res = await post('/auth/invitations', { email, role });
+    if (!res.ok) return { error: errorText(await res.text(), `La API respondio ${res.status}`) };
+    const { token } = (await res.json()) as { token: string };
+    const base = (process.env.DASHBOARD_URL ?? 'http://localhost:4000').replace(/\/+$/, '');
+    revalidatePath('/users');
+    return { link: `${base}/invite/${token}` };
+  } catch (err) {
+    return { error: mensaje(err) };
+  }
+}
+
+/** La persona invitada elige nombre y contraseña, y después entra. */
+export async function acceptInvitation(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const token = String(formData.get('token') ?? '');
+  const name = String(formData.get('name') ?? '').trim();
+  const password = String(formData.get('password') ?? '');
+  if (password !== String(formData.get('confirm') ?? '')) return { error: 'Las contraseñas no coinciden.' };
+  try {
+    const res = await post('/auth/invitations/accept', { token, name, password });
+    if (!res.ok) return { error: errorText(await res.text(), `La API respondio ${res.status}`) };
+  } catch (err) {
+    return { error: mensaje(err) };
+  }
+  redirect('/login?invitado=1');
+}
+
+export async function changeRole(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const no = await denied('users:manage');
+  if (no) return { error: no };
+  const id = String(formData.get('id') ?? '');
+  const role = String(formData.get('role') ?? '');
+  try {
+    const res = await post(`/users/${id}/role`, { role });
+    if (!res.ok) return { error: errorText(await res.text(), `La API respondio ${res.status}`) };
+  } catch (err) {
+    return { error: mensaje(err) };
+  }
+  revalidatePath('/users');
+  return {};
+}
+
+/** El "message" de un error de Nest, o el texto por default. */
+function errorText(body: string, fallback: string): string {
+  try {
+    const m = (JSON.parse(body) as { message?: unknown }).message;
+    return typeof m === 'string' ? m : fallback;
+  } catch {
+    return fallback;
+  }
 }

@@ -29,9 +29,10 @@ export class PrismaTicketRepository implements TicketRepositoryPort {
   constructor(private readonly prisma: PrismaClient) {}
 
   async create(input: NewTicket): Promise<Ticket> {
+    const { createdByName, ...data } = input;
     return this.prisma.$transaction(async (tx) => {
-      const ticket = await tx.ticket.create({ data: input });
-      await record(tx, ticket.id, { type: 'created', title: input.title });
+      const ticket = await tx.ticket.create({ data });
+      await record(tx, ticket.id, { type: 'created', title: input.title, ...(createdByName ? { by: createdByName } : {}) });
       return ticket;
     });
   }
@@ -42,6 +43,10 @@ export class PrismaTicketRepository implements TicketRepositoryPort {
 
   async listChildren(parentId: string): Promise<Ticket[]> {
     return this.prisma.ticket.findMany({ where: { parentId }, orderBy: { createdAt: 'asc' } });
+  }
+
+  async recordHistory(ticketId: string, event: TicketHistoryEvent): Promise<void> {
+    await record(this.prisma, ticketId, event);
   }
 
   async savePlan(id: string, plan: string): Promise<Ticket | null> {
@@ -302,7 +307,7 @@ export class PrismaTicketRepository implements TicketRepositoryPort {
 
 /** Escribe un evento de historia dentro de la transaccion del cambio. */
 async function record(
-  tx: Prisma.TransactionClient,
+  tx: Prisma.TransactionClient | PrismaClient,
   ticketId: string,
   event: TicketHistoryEvent,
 ): Promise<void> {

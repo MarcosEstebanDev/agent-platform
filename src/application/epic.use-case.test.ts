@@ -247,3 +247,20 @@ test('una persona edita el plan: se valida igual, y aprobar usa el editado', asy
   const [area, perimetro] = approved.children;
   assert.equal(perimetro!.dependsOnId, area!.id);
 });
+
+test('la historia registra quién aprobó, editó o rechazó el plan (ADR 0033)', async () => {
+  const { tickets, approve, reject } = build();
+  const { EditEpicPlanUseCase } = await import('./epic.use-case.js');
+  const epicId = await plannedEpic(tickets);
+
+  await new EditEpicPlanUseCase(tickets).execute(epicId, PLAN, 'Lea');
+  await reject.execute(epicId, 'Juntá dos', 'Lea');
+  tickets.patch(epicId, { status: 'PLANNED' });
+  await approve.execute(epicId, 'Lea');
+
+  const decisions = tickets.history
+    .filter((h) => h.ticketId === epicId && h.type === 'plan_decided')
+    .map((h) => h.payload as { decision: string; by: string })
+    .map((p) => `${p.decision}:${p.by}`);
+  assert.deepEqual(decisions, ['edited:Lea', 'rejected:Lea', 'approved:Lea']);
+});

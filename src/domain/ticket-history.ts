@@ -11,7 +11,10 @@ import type { TicketDelivery, TicketStatus } from './ticket.js';
  * transaccion que el cambio (ADR 0016).
  */
 export type TicketHistoryEvent =
-  | { type: 'created'; title: string }
+  /** `by`: quién lo creó (ADR 0033). Falta en tickets de antes del login. */
+  | { type: 'created'; title: string; by?: string }
+  /** Una persona decidió sobre el plan de una épica (ADR 0033): la auditoría del alcance. */
+  | { type: 'plan_decided'; decision: 'approved' | 'rejected' | 'edited'; by: string; feedback?: string }
   | { type: 'status_changed'; from: TicketStatus; to: TicketStatus }
   | { type: 'delivery'; changes: Partial<DeliveryChanges> };
 
