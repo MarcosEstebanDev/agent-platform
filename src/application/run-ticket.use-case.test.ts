@@ -987,3 +987,180 @@ test('con REVIEW_LLM_*, el Reviewer usa su propio modelo y el Developer el suyo'
   assert.equal(dev.calls, 1);
   assert.equal(reviewer.calls, 1);
 });
+
+// ─── Fase 4b: QA antes del Developer (ADR 0026) ─────────────────────────────
+
+const QA_FILE = '.qa-acceptance/clamp.test.mjs';
+const QA_SECRET = "assert.throws(() => clamp(1, 3, 0), RangeError) // SECRETO-QA";
+
+function submitQa(summary = 'cubre los tres requisitos'): LlmResponse {
+  return {
+    text: null,
+    toolCalls: [{ id: 'qa', name: 'submit_qa', arguments: { summary } }],
+    stopReason: 'tool_calls',
+    usage: { input: 20, output: 10 },
+  };
+}
+
+const tap = (failures: string[], total = 3) =>
+  [
+    'TAP version 13',
+    ...failures.flatMap((name, i) => [
+      `not ok ${i + 1} - ${name}`,
+      '  ---',
+      "  failureType: 'testCodeFailure'",
+      `  error: 'fallo ${name}'`,
+      '  ...',
+    ]),
+    `1..${total}`,
+    `# tests ${total}`,
+    `# pass ${total - failures.length}`,
+    `# fail ${failures.length}`,
+  ].join('\n');
+
+/**
+ * Un sandbox donde QA "escribio" un archivo, y cada corrida de sus tests
+ * devuelve el siguiente resultado de `runs`.
+ */
+function qaSandbox(runs: string[][], written = [QA_FILE]) {
+  return (sandbox: FakeSandbox) => {
+    sandbox.contents.set(`/workspace/${QA_FILE}`, QA_SECRET);
+    let run = 0;
+    sandbox.onExec = (command) => {
+      if (command.includes('find .qa-acceptance')) return { stdout: written.join('\n'), stderr: '', exitCode: 0 };
+      if (command.includes('node --test')) {
+        const failures = runs[Math.min(run++, runs.length - 1)]!;
+        return { stdout: tap(failures), stderr: '', exitCode: failures.length ? 1 : 0 };
+      }
+      return undefined;
+    };
+  };
+}
+
+function buildWithQa(scripted: LlmResponse[], runs: string[][], maxRounds = 2, written?: string[]) {
+  const tickets = new FakeTicketRepository();
+  const seen: string[] = [];
+  let n = 0;
+  const llm: LlmPort = {
+    modelName: 'spy',
+    async complete({ messages }) {
+      seen.push(JSON.stringify(messages));
+      return scripted[n++] ?? textResponse('listo');
+    },
+  };
+  const sandboxes = new FakeSandboxFactory(qaSandbox(runs, written));
+  const vcs = new FakeVcs();
+  const useCase = new RunTicketUseCase(
+    tickets,
+    llm,
+    sandboxes,
+    deliveryFor(tickets, vcs),
+    {},
+    undefined,
+    {},
+    undefined,
+    { enabled: true, maxRounds },
+  );
+  return { tickets, vcs, sandboxes, seen, useCase };
+}
+
+const qaTrail = (tickets: FakeTicketRepository) =>
+  tickets.events
+    .map((e) => e.event)
+    .flatMap((e) =>
+      e.type === 'phase'
+        ? [`${e.role}#${e.round}${e.cause ? `(${e.cause})` : ''}`]
+        : e.type === 'qa_tests'
+          ? [`qa_tests:${e.files.length}`]
+          : e.type === 'qa'
+            ? [`qa#${e.round}:${e.failed}`]
+            : [],
+    );
+
+test('QA escribe antes, el Developer pasa sus tests: un solo Developer y PR', async () => {
+  const { tickets, vcs, sandboxes, seen, useCase } = buildWithQa([submitQa(), textResponse('listo')], [[]]);
+  tickets.seed('BACKLOG');
+
+  const result = await useCase.execute('T-1');
+
+  assert.ok(result.ok);
+  assert.equal(result.ticket.status, 'PR_OPEN');
+  assert.deepEqual(qaTrail(tickets), ['qa#1', 'qa_tests:1', 'developer#1', 'qa#1:0']);
+  // El Developer nunca ve el test: ni en su tarea ni en el PR.
+  assert.doesNotMatch(seen[1]!, /SECRETO-QA/);
+  assert.doesNotMatch(vcs.pullRequests[0]!.body, /SECRETO-QA/);
+  assert.match(vcs.pullRequests[0]!.body, /### QA/);
+  assert.match(vcs.pullRequests[0]!.body, /3\/3 tests de aceptación/);
+
+  // Los tests se sacan del workspace ANTES de que arranque el Developer.
+  const cmds = sandboxes.created[0]!.commands;
+  const firstRm = cmds.findIndex((c) => c.startsWith('rm -rf /workspace/.qa-acceptance'));
+  const firstRun = cmds.findIndex((c) => c.includes('node --test'));
+  assert.ok(firstRm >= 0 && firstRm < firstRun, 'se borran antes de correrlos');
+  assert.ok(cmds.at(-1)!.startsWith('rm -rf /workspace/.qa-acceptance'), 'y se borran despues de correrlos');
+});
+
+test('fallan tests de QA: el Developer vuelve con el nombre y el motivo, no con el test', async () => {
+  const { tickets, seen, useCase } = buildWithQa(
+    [submitQa(), textResponse('v1'), textResponse('v2')],
+    [['min > max lanza RangeError'], []],
+  );
+  tickets.seed('BACKLOG');
+
+  const result = await useCase.execute('T-1');
+
+  assert.ok(result.ok);
+  assert.deepEqual(qaTrail(tickets), ['qa#1', 'qa_tests:1', 'developer#1', 'qa#1:1', 'developer#2(qa)', 'qa#2:0']);
+  assert.match(seen[2]!, /min > max lanza RangeError: fallo min > max lanza RangeError/);
+  assert.match(seen[2]!, /tests de aceptación que vos no ves/);
+  assert.doesNotMatch(seen[2]!, /SECRETO-QA/);
+});
+
+test('con el tope de corridas de QA el PR se abre igual, con las fallas pendientes', async () => {
+  const { tickets, vcs, useCase } = buildWithQa([submitQa(), textResponse('v1')], [['acota arriba']], 1);
+  tickets.seed('BACKLOG');
+
+  const result = await useCase.execute('T-1');
+
+  assert.ok(result.ok);
+  assert.equal(result.ticket.status, 'PR_OPEN', 'CI decide, no QA');
+  assert.match(vcs.pullRequests[0]!.body, /Corrida 1: 2\/3 tests de aceptación/);
+  assert.match(vcs.pullRequests[0]!.body, /acota arriba/);
+});
+
+test('si QA no deja tests, el Developer corre igual y no hay corrida de QA', async () => {
+  const { tickets, useCase } = buildWithQa([submitQa('no supe'), textResponse('listo')], [[]], 2, []);
+  tickets.seed('BACKLOG');
+
+  const result = await useCase.execute('T-1');
+
+  assert.ok(result.ok);
+  assert.equal(result.ticket.status, 'PR_OPEN');
+  assert.deepEqual(qaTrail(tickets), ['qa#1', 'qa_tests:0', 'developer#1']);
+  const qaTests = tickets.events.map((e) => e.event).find((e) => e.type === 'qa_tests');
+  assert.ok(qaTests && qaTests.type === 'qa_tests' && qaTests.missing === true);
+});
+
+test('QA y Reviewer juntos: QA primero, después la revisión', async () => {
+  const tickets = new FakeTicketRepository();
+  const scripted = [submitQa(), textResponse('listo'), submit('approve')];
+  let n = 0;
+  const llm: LlmPort = { modelName: 'spy', complete: async () => scripted[n++] ?? textResponse('listo') };
+  const useCase = new RunTicketUseCase(
+    tickets,
+    llm,
+    new FakeSandboxFactory(qaSandbox([[]])),
+    deliveryFor(tickets),
+    {},
+    undefined,
+    {},
+    { enabled: true, maxRounds: 2 },
+    { enabled: true, maxRounds: 2 },
+  );
+  tickets.seed('BACKLOG');
+
+  const result = await useCase.execute('T-1');
+
+  assert.ok(result.ok);
+  assert.deepEqual(qaTrail(tickets), ['qa#1', 'qa_tests:1', 'developer#1', 'qa#1:0', 'reviewer#1']);
+});

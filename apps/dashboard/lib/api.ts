@@ -87,6 +87,8 @@ export interface AgentEventRecord {
     | 'workspace_seeded'
     | 'phase'
     | 'review'
+    | 'qa_tests'
+    | 'qa'
     | 'dependencies_installed'
     | 'artifact'
     | 'done';

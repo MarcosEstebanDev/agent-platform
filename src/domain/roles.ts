@@ -1,4 +1,5 @@
 import type { LlmToolDefinition } from './ports/llm.port.js';
+import { QA_DIR } from './qa.js';
 
 /**
  * Un rol es configuracion del mismo loop, no un agente nuevo (ADR 0022):
@@ -9,7 +10,7 @@ import type { LlmToolDefinition } from './ports/llm.port.js';
  * write_file valen igual para todos los roles, sin copiarlos.
  */
 
-export type RoleName = 'developer' | 'reviewer';
+export type RoleName = 'developer' | 'reviewer' | 'qa';
 
 /** Copia intacta del repo sembrado, para que el Reviewer vea el diff (ADR 0022). */
 export const SEED_ORIGINAL = '/opt/.seed-original';
@@ -23,6 +24,11 @@ export interface AgentRole {
    * argumentos son la salida estructurada (el veredicto del Reviewer).
    */
   finishTool?: string;
+  /**
+   * Si está, write_file solo escribe debajo de este directorio (absoluto).
+   * QA escribe tests, no código (ADR 0026).
+   */
+  writableRoot?: string;
 }
 
 const BASH: LlmToolDefinition = {
@@ -107,6 +113,22 @@ const SUBMIT_REVIEW_TOOL: LlmToolDefinition = {
   },
 };
 
+export const SUBMIT_QA = 'submit_qa';
+
+const SUBMIT_QA_TOOL: LlmToolDefinition = {
+  name: SUBMIT_QA,
+  description:
+    'Entrega los tests de aceptacion y termina tu turno. Usala una sola vez, al final, ' +
+    'despues de escribir los archivos con write_file.',
+  parameters: {
+    type: 'object',
+    properties: {
+      summary: { type: 'string', description: 'Que requisitos de la tarea cubren los tests' },
+    },
+    required: ['summary'],
+  },
+};
+
 export const DEVELOPER: AgentRole = {
   name: 'developer',
   systemPrompt: `Sos un agente de desarrollo que trabaja dentro de un container Linux aislado.
@@ -144,4 +166,31 @@ Cómo revisar:
 - Terminá SIEMPRE llamando a submit_review, una sola vez.`,
   tools: [READ_FILE, SHOW_DIFF, RUN_TESTS, SUBMIT_REVIEW_TOOL],
   finishTool: SUBMIT_REVIEW,
+};
+
+/**
+ * QA escribe tests de aceptación ANTES de que exista la implementación, y el
+ * Developer nunca los ve (ADR 0026). Solo puede escribir en QA_DIR: no tiene
+ * bash, y no puede tocar el código ni los tests del repo.
+ */
+export const QA: AgentRole = {
+  name: 'qa',
+  systemPrompt: `Sos QA. Otro agente va a implementar una tarea en /workspace, pero todavía no empezó.
+Tu trabajo es escribir tests de aceptación que verifiquen que la tarea se cumplió, sin ver la implementación.
+El otro agente no va a ver tus tests: solo le van a llegar los nombres de los que fallen y el motivo.
+
+Cómo trabajar:
+- Leé la tarea y listá cada requisito, incluidos los casos borde que pide explícitamente.
+- Leé con read_file los archivos del repo que te sirvan: package.json (si es ESM o CommonJS),
+  los tests existentes (para copiar el estilo) y el código que la tarea modifica.
+- Escribí uno o más archivos /workspace/${QA_DIR}/<nombre>.test.mjs con node:test y node:assert/strict.
+  Importá el código con rutas relativas, ej: import { clamp } from '../src/clamp.js';
+- Un test por requisito, con un nombre que diga el requisito (ese nombre es lo que ve el otro agente).
+- Probá SOLO lo que la tarea pide. No inventes requisitos, ni mensajes de error exactos,
+  ni detalles que la tarea no fija: un test equivocado le hace perder una ronda al otro agente.
+- No podés correr los tests: la implementación todavía no existe.
+- Terminá SIEMPRE llamando a submit_qa, una sola vez.`,
+  tools: [READ_FILE, WRITE_FILE, SUBMIT_QA_TOOL],
+  finishTool: SUBMIT_QA,
+  writableRoot: `/workspace/${QA_DIR}`,
 };

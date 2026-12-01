@@ -355,16 +355,21 @@ export class FakeSandbox implements SandboxPort {
   async start(): Promise<void> {
     this.started++;
   }
+  /** Respuesta a medida para un comando (QA: find, node --test). Sin esto, 'ok'. */
+  onExec?: (command: string) => ExecResult | undefined;
+  /** Lo que devuelve readFile por ruta. Sin entrada, vacio. */
+  readonly contents = new Map<string, string>();
+
   async exec(command: string): Promise<ExecResult> {
     this.commands.push(command);
-    return { stdout: 'ok', stderr: '', exitCode: 0 };
+    return this.onExec?.(command) ?? { stdout: 'ok', stderr: '', exitCode: 0 };
   }
   async writeFile(path: string, content: string): Promise<void> {
     this.writes.push({ path, content });
   }
   async readFile(path: string): Promise<string> {
     this.reads.push(path);
-    return '';
+    return this.contents.get(path) ?? '';
   }
   async seedWorkspace(archive: Uint8Array): Promise<SeededWorkspace> {
     if (this.started === 0) throw new Error('El sandbox no esta iniciado.');

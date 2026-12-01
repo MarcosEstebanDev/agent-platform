@@ -173,3 +173,22 @@ test('el aviso por la tool de cierre se narra', () => {
   assert.match(line!.text, /sin llamar a submit_review/);
   assert.equal(line!.tone, 'warn');
 });
+
+test('QA se narra: sus tests ocultos, cada corrida y por qué vuelve el Developer', () => {
+  const ev = (type: 'phase' | 'qa_tests' | 'qa', payload: Record<string, unknown>) =>
+    narrateRunEvent(RUN, 1, { seq: 1, type, payload, at: AT });
+
+  assert.match(ev('phase', { role: 'qa', round: 1 })[0]!.text, /QA escribe tests de aceptación/);
+  assert.match(ev('phase', { role: 'developer', round: 2, cause: 'qa' })[0]!.text, /tests de QA que fallaron/);
+  assert.match(ev('phase', { role: 'developer', round: 2 })[0]!.text, /lo que pidió el Reviewer/, 'trazas viejas sin cause');
+
+  assert.match(ev('qa_tests', { files: ['.qa-acceptance/a.test.mjs'], summary: 'cubre NaN' })[0]!.text, /1 archivo de tests, ocultos/);
+  assert.equal(ev('qa_tests', { files: [], summary: '', missing: true })[0]!.tone, 'warn');
+
+  assert.equal(ev('qa', { round: 1, total: 3, passed: 3, failed: 0, failures: [] })[0]!.tone, 'ok');
+  const failed = ev('qa', { round: 1, total: 3, passed: 2, failed: 1, failures: [{ name: 'NaN', detail: 'devolvió 0' }] });
+  assert.equal(failed.length, 2);
+  assert.match(failed[0]!.text, /2\/3/);
+  assert.match(failed[1]!.text, /NaN: devolvió 0/);
+  assert.notEqual(failed[0]!.key, failed[1]!.key);
+});
