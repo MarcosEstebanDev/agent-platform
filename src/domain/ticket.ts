@@ -14,8 +14,19 @@ export type TicketStatus =
   | 'CHECKS_RUNNING'
   | 'CHECKS_PASSED'
   | 'CHANGES_REQUESTED'
+  // Épicas (fase 4c, ADR 0028): el Tech Lead propuso un plan y espera que
+  // una persona lo apruebe; aprobado, los hijos trabajan.
+  | 'PLANNED'
+  | 'DELEGATED'
   | 'DONE'
   | 'FAILED';
+
+/**
+ * Un TASK termina en un PR; una EPIC, en tickets hijos (ADR 0028). La lista
+ * blanca de estados es una sola, y `canTransitionFor` agrega qué estados
+ * son de cada tipo.
+ */
+export type TicketKind = 'TASK' | 'EPIC';
 
 /**
  * Transiciones permitidas. Todo lo que no esté acá está prohibido —
@@ -28,7 +39,8 @@ export type TicketStatus =
 const ALLOWED: Record<TicketStatus, readonly TicketStatus[]> = {
   BACKLOG: ['ASSIGNED'],
   ASSIGNED: ['IN_PROGRESS', 'BACKLOG'],
-  IN_PROGRESS: ['PR_OPEN', 'FAILED'],
+  // PLANNED solo para épicas: el Tech Lead entrega un plan, no un PR.
+  IN_PROGRESS: ['PR_OPEN', 'PLANNED', 'FAILED'],
   // PR_OPEN espera una señal externa. FAILED cubre el PR que no se puede
   // evaluar (cerrado a mano, repo borrado).
   PR_OPEN: ['CHECKS_RUNNING', 'FAILED'],
@@ -37,10 +49,15 @@ const ALLOWED: Record<TicketStatus, readonly TicketStatus[]> = {
   // El ciclo de corrección: vuelve a ASSIGNED con el feedback de los checks,
   // o a FAILED cuando se agotan los intentos.
   CHANGES_REQUESTED: ['ASSIGNED', 'FAILED'],
+  // Aprobar crea los hijos (DELEGATED); rechazar replanifica (ASSIGNED).
+  PLANNED: ['DELEGATED', 'ASSIGNED', 'FAILED'],
+  // La épica no tiene CI propio: su DONE sale de los hijos.
+  DELEGATED: ['DONE', 'FAILED'],
   DONE: [],
   // FAILED vuelve a ASSIGNED para reintentar: los estados terminales
-  // no son callejones sin salida.
-  FAILED: ['ASSIGNED'],
+  // no son callejones sin salida. Una épica vuelve a DELEGATED cuando se
+  // reintentó el hijo que la había hecho fallar.
+  FAILED: ['ASSIGNED', 'DELEGATED'],
 };
 
 export class InvalidTransitionError extends Error {
@@ -60,6 +77,22 @@ export function canTransition(from: TicketStatus, to: TicketStatus): boolean {
   return ALLOWED[from].includes(to);
 }
 
+/** Estados que solo tiene un tipo de ticket. El resto los comparten. */
+const ONLY_FOR: Partial<Record<TicketStatus, TicketKind>> = {
+  PR_OPEN: 'TASK',
+  CHECKS_RUNNING: 'TASK',
+  CHECKS_PASSED: 'TASK',
+  CHANGES_REQUESTED: 'TASK',
+  PLANNED: 'EPIC',
+  DELEGATED: 'EPIC',
+};
+
+/** La lista blanca, más que el destino sea un estado de este tipo de ticket. */
+export function canTransitionFor(kind: TicketKind, from: TicketStatus, to: TicketStatus): boolean {
+  const only = ONLY_FOR[to];
+  return canTransition(from, to) && (only === undefined || only === kind);
+}
+
 /** Lanza si la transición no está permitida. Usar antes de persistir. */
 export function assertTransition(from: TicketStatus, to: TicketStatus): void {
   if (!canTransition(from, to)) throw new InvalidTransitionError(from, to);
@@ -75,6 +108,21 @@ export interface Ticket {
   /** La instrucción que recibe el agente. */
   task: string;
   status: TicketStatus;
+
+  // ─── Épicas (fase 4c, ADR 0028) ──────────────────────────────────────────
+  kind: TicketKind;
+  /** La épica que lo creó. Null en un ticket suelto o en la épica misma. */
+  parentId: string | null;
+  /** El hermano que tiene que estar en DONE antes de que este arranque. */
+  dependsOnId: string | null;
+  /**
+   * La rama sobre la que trabaja y contra la que abre el PR. Null es la base
+   * del repo; un hijo con dependencia usa la rama de esa dependencia (PRs
+   * encadenados).
+   */
+  baseBranch: string | null;
+  /** El plan del Tech Lead, como JSON (ver `readPlan` en epic.ts). Solo épicas. */
+  plan: string | null;
 
   // ─── Entrega (fases 2 y 3) ───────────────────────────────────────────────
   /** Rama donde vive el trabajo. Se guarda apenas se pushea, antes del PR. */
@@ -113,6 +161,7 @@ export type TicketDelivery = Pick<
   | 'checksStartedAt'
   | 'statusReason'
   | 'deliveredRunId'
+  | 'baseBranch'
 >;
 
 /**

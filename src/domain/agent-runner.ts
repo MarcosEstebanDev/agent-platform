@@ -49,6 +49,11 @@ export type AgentEvent =
       /** Por qué vuelve el Developer: lo pidió el Reviewer o fallaron los tests de QA. */
       cause?: 'review' | 'qa';
     }
+  /**
+   * El plan del Tech Lead para una épica (ADR 0028): cuántos subtickets y
+   * si es válido. El plan entero queda en el ticket, no acá.
+   */
+  | { type: 'plan'; ok: boolean; summary: string; subtickets: number; reason?: string }
   /** QA entregó sus tests de aceptación (ADR 0026). Sin el código: el Developer no los ve. */
   | {
       type: 'qa_tests';

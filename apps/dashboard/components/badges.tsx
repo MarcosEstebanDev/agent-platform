@@ -11,6 +11,9 @@ const STATUS_TONE: Record<TicketStatus, Tone> = {
   CHECKS_PASSED: 'ok',
   // warn y no err: el ciclo de correccion es el sistema funcionando, no roto.
   CHANGES_REQUESTED: 'warn',
+  // PLANNED espera a una persona; DELEGATED, a sus hijos.
+  PLANNED: 'warn',
+  DELEGATED: 'run',
   DONE: 'ok',
   FAILED: 'err',
 };

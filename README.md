@@ -26,7 +26,7 @@ Los problemas concretos que resuelve, y dónde está la respuesta:
 | Que no haya credenciales dentro del sandbox | Git no entra. Clonar, commitear y pushear pasan del lado del orquestador, así que no hay token adentro que proteger | [ADR 0010](docs/adr/0010-git-fuera-del-sandbox.md) |
 | El agente se autoaprueba ("all tests pass") | La lista blanca no tiene `IN_PROGRESS → DONE`. El agente termina en un PR, y DONE lo dan los checks de CI que el agente no puede escribir: regla pura en el dominio, webhook firmado + poller de respaldo, tope de 3 rechazos | [ADR 0013](docs/adr/0013-el-veredicto-de-los-gates-vive-en-el-dominio.md) |
 | Que el PR falle y haya que volver a pagar al agente | La rama se guarda apenas se pushea, antes del PR. Reintentar el PR usa el trabajo ya rescatado: cero tokens | [ADR 0012](docs/adr/0012-pull-requests-por-la-api-rest.md) |
-| Probar todo esto sin levantar nada | Puertos + dobles: **352 tests en ~10 s**, sin base, sin Docker, sin Redis, sin LLM y sin GitHub | [Tests](#tests) |
+| Probar todo esto sin levantar nada | Puertos + dobles: **374 tests en ~10 s**, sin base, sin Docker, sin Redis, sin LLM y sin GitHub | [Tests](#tests) |
 
 > Proyecto de portfolio. El objetivo es mostrar el **criterio detrás de cada
 > decisión** —documentado como ADRs, incluidas las veces que el diseño chocó
@@ -77,6 +77,12 @@ una persona.
                         ▼
               👤 una persona decide si mergea          FAILED ──reintentar──► ASSIGNED
 ```
+
+Una **épica** (`kind: EPIC`) no termina en un PR: un Tech Lead la parte en
+hasta 5 tickets, una persona aprueba el plan (`PLANNED`), y la épica queda
+`DELEGATED` hasta que todos sus hijos llegan a `DONE`. Un hijo que depende
+de otro arranca sobre su rama y abre el PR contra ella
+([ADR 0028](docs/adr/0028-epicas-con-plan-aprobado.md)).
 
 **El agente nunca decide que terminó bien.** Lo deciden CI (`DONE` o
 `FAILED`) y después una persona (el merge). Un caso real del playground
@@ -159,12 +165,12 @@ ninguna credencial cruza esa frontera — ver
 | **—** | Fixes del code review de la cadena: entrega idempotente, sha sembrado, `+x`, export O(cambios) — [ADR 0021](docs/adr/0021-linea-de-base-fuera-del-sandbox.md) | ✅ |
 | **—** | Calendario de tickets: creados y cerrados por día, en la zona de quien mira (`/calendar`, `GET /tickets/calendar`) | ✅ |
 | **—** | Despliegue en Railway: API + dashboard + Postgres + Redis, worker con Docker aparte (proxy TCP + webhook, [ADR 0025](docs/adr/0025-worker-local-contra-railway.md)); demo pública de solo lectura — [guía](docs/despliegue.md) | ✅ |
-| **—** | Tests (352 + 6 contra Docker real) + 27 ADRs + 9 specs + eval del Reviewer y de QA | ✅ |
+| **—** | Tests (374 + 6 contra Docker real) + 28 ADRs + 10 specs + eval del Reviewer y de QA | ✅ |
 | 2 | Ramas y pull requests — [spec 003](docs/specs/003-pull-requests.md) | ✅ verificado |
 | 3 | Gates de calidad — [spec 004](docs/specs/004-gates-de-calidad.md) | ✅ verificado |
 | 4a | Multiagente: **Reviewer** que no escribe, antes del PR, con eval de tests ocultos — [spec 008](docs/specs/008-reviewer.md) | ✅ |
 | 4b | Multiagente: **QA** escribe tests de aceptación antes del código; el Developer no los ve — [spec 009](docs/specs/009-qa.md) | ✅ |
-| 4c | Multiagente: Tech Lead | ⬜ |
+| 4c | Multiagente: **Tech Lead** parte épicas en tickets; una persona aprueba el plan; PRs encadenados — [spec 010](docs/specs/010-tech-lead.md) | ✅ |
 | 5 | Rúbricas = criterios de aceptación ejecutables | ⬜ |
 | 6 | Despliegue — [spec 005](docs/specs/005-despliegue.md) | 📄 especificada |
 

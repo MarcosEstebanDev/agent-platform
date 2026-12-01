@@ -10,6 +10,7 @@ import type {
   StoredArtifact,
   TicketEventRecord,
   TicketRepositoryPort,
+  NewTicket,
 } from '../../domain/ports/ticket-repository.port.js';
 import { deliveryEvent, type TicketHistoryEvent } from '../../domain/ticket-history.js';
 import type {
@@ -22,7 +23,7 @@ import type { Ticket, TicketDelivery, TicketStatus } from '../../domain/ticket.j
 export class PrismaTicketRepository implements TicketRepositoryPort {
   constructor(private readonly prisma: PrismaClient) {}
 
-  async create(input: { title: string; task: string }): Promise<Ticket> {
+  async create(input: NewTicket): Promise<Ticket> {
     return this.prisma.$transaction(async (tx) => {
       const ticket = await tx.ticket.create({ data: input });
       await record(tx, ticket.id, { type: 'created', title: input.title });
@@ -32,6 +33,15 @@ export class PrismaTicketRepository implements TicketRepositoryPort {
 
   async findById(id: string): Promise<Ticket | null> {
     return this.prisma.ticket.findUnique({ where: { id } });
+  }
+
+  async listChildren(parentId: string): Promise<Ticket[]> {
+    return this.prisma.ticket.findMany({ where: { parentId }, orderBy: { createdAt: 'asc' } });
+  }
+
+  async savePlan(id: string, plan: string): Promise<Ticket | null> {
+    const { count } = await this.prisma.ticket.updateMany({ where: { id }, data: { plan } });
+    return count === 0 ? null : this.prisma.ticket.findUnique({ where: { id } });
   }
 
   async listActiveBetween(

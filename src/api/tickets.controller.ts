@@ -13,11 +13,23 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import type { EnqueueTicketUseCase } from '../application/enqueue-ticket.use-case.js';
+import type {
+  ApproveEpicPlanUseCase,
+  EpicActionResult,
+  RejectEpicPlanUseCase,
+} from '../application/epic.use-case.js';
 import type { TicketCalendarUseCase } from '../application/ticket-calendar.use-case.js';
 import { parseRange } from '../domain/ticket-calendar.js';
 import type { TicketRepositoryPort } from '../domain/ports/ticket-repository.port.js';
 import type { TicketStatus } from '../domain/ticket.js';
-import { ENQUEUE_TICKET, TICKET_CALENDAR, TICKET_REPOSITORY } from './tokens.js';
+import { readPlan } from '../domain/epic.js';
+import {
+  APPROVE_EPIC_PLAN,
+  ENQUEUE_TICKET,
+  REJECT_EPIC_PLAN,
+  TICKET_CALENDAR,
+  TICKET_REPOSITORY,
+} from './tokens.js';
 
 const STATUSES: readonly TicketStatus[] = [
   'BACKLOG',
@@ -27,6 +39,8 @@ const STATUSES: readonly TicketStatus[] = [
   'CHECKS_RUNNING',
   'CHECKS_PASSED',
   'CHANGES_REQUESTED',
+  'PLANNED',
+  'DELEGATED',
   'DONE',
   'FAILED',
 ];
@@ -37,16 +51,22 @@ export class TicketsController {
     @Inject(TICKET_REPOSITORY) private readonly tickets: TicketRepositoryPort,
     @Inject(ENQUEUE_TICKET) private readonly enqueueTicket: EnqueueTicketUseCase,
     @Inject(TICKET_CALENDAR) private readonly calendar: TicketCalendarUseCase,
+    @Inject(APPROVE_EPIC_PLAN) private readonly approvePlan: ApproveEpicPlanUseCase,
+    @Inject(REJECT_EPIC_PLAN) private readonly rejectPlan: RejectEpicPlanUseCase,
   ) {}
 
   @Post()
-  async create(@Body() body: { title?: unknown; task?: unknown }) {
+  async create(@Body() body: { title?: unknown; task?: unknown; kind?: unknown }) {
     const title = typeof body?.title === 'string' ? body.title.trim() : '';
     const task = typeof body?.task === 'string' ? body.task.trim() : '';
     if (!title || !task) {
       throw new BadRequestException('Se requieren "title" y "task" no vacios');
     }
-    return this.tickets.create({ title, task });
+    if (body?.kind !== undefined && body.kind !== 'TASK' && body.kind !== 'EPIC') {
+      throw new BadRequestException('"kind" tiene que ser TASK o EPIC');
+    }
+    // Los hijos de una épica los crea la aprobación del plan, no la API.
+    return this.tickets.create({ title, task, kind: body?.kind === 'EPIC' ? 'EPIC' : 'TASK' });
   }
 
   @Get()
@@ -99,6 +119,26 @@ export class TicketsController {
     }
 
     return { ticketId: result.ticketId, jobId: result.jobId, status: 'QUEUED' };
+  }
+
+  /** El plan del Tech Lead y los hijos de la épica (ADR 0028). */
+  @Get(':id/children')
+  async children(@Param('id') id: string) {
+    const epic = await this.requireTicket(id);
+    return { plan: readPlan(epic.plan), children: await this.tickets.listChildren(id) };
+  }
+
+  /** Una persona aprueba el plan: recién ahí se crean y arrancan los hijos. */
+  @Post(':id/plan/approve')
+  async approve(@Param('id') id: string) {
+    return epicResponse(await this.approvePlan.execute(id));
+  }
+
+  /** Una persona rechaza el plan: el Tech Lead vuelve a planificar con el motivo. */
+  @Post(':id/plan/reject')
+  async reject(@Param('id') id: string, @Body() body: { feedback?: unknown }) {
+    const feedback = typeof body?.feedback === 'string' ? body.feedback : '';
+    return epicResponse(await this.rejectPlan.execute(id, feedback));
   }
 
   @Get(':id/runs')
@@ -189,4 +229,10 @@ function parsePositiveInt(raw: string | undefined, field: string): number | unde
     throw new BadRequestException(`"${field}" debe ser un entero >= 0`);
   }
   return value;
+}
+
+function epicResponse(result: EpicActionResult) {
+  if (result.ok) return { epic: result.epic, children: result.children };
+  if (result.reason === 'not_found') throw new NotFoundException(result.detail);
+  throw new ConflictException(result.detail);
 }

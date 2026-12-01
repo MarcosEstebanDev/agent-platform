@@ -7,7 +7,10 @@ import type {
   TicketRepositoryPort,
 } from '../domain/ports/ticket-repository.port.js';
 import { composeTask, type Ticket } from '../domain/ticket.js';
+import { AgentRunner, DEFAULT_BUDGET } from '../domain/agent-runner.js';
+import { parsePlan, techLeadTask, type PlanParse } from '../domain/epic.js';
 import type { QaTestFile } from '../domain/qa.js';
+import { TECH_LEAD } from '../domain/roles.js';
 import { describeWorkspace } from '../domain/workspace.js';
 import {
   DEFAULT_QA,
@@ -179,6 +182,9 @@ export class RunTicketUseCase {
     let started = false;
     // El commit con que se sembro: el padre del commit del agente.
     let baseSha: string | null = null;
+    // Solo épicas: lo que entregó el Tech Lead (ADR 0028).
+    let plan: PlanParse | null = null;
+    const isEpic = claimed.kind === 'EPIC';
 
     try {
       await sandbox.start();
@@ -187,7 +193,8 @@ export class RunTicketUseCase {
       // Sin esto el agente trabaja sobre un directorio vacio y reescribe de
       // cero archivos que no sabe que existen (spec 006). Si falla, la
       // corrida falla: trabajar sobre nada es justamente el bug.
-      const checkout = await this.delivery.checkout(claimed.branch);
+      // Un hijo encadenado arranca sobre la rama de su dependencia (ADR 0028).
+      const checkout = await this.delivery.checkout(claimed.branch ?? claimed.baseBranch);
       baseSha = checkout.sha;
       const seeded = await sandbox.seedWorkspace(checkout.archive);
       await persist({ type: 'workspace_seeded', ref: checkout.ref, files: seeded.files.length });
@@ -204,30 +211,43 @@ export class RunTicketUseCase {
         dependencies: { status: deps.status, offline: deps.offline },
       });
 
-      const { result, totals } = await developWithReview({
-        llm: this.llm,
-        sandbox,
-        budget: this.budget,
-        startedAt: runStartedAt,
-        review: this.review,
-        qa: this.qa,
-        previousAcceptance: this.qa.enabled ? await this.previousAcceptance(claimed.id, run.id) : undefined,
-        task: composeTask(claimed.task, claimed.gateFeedback, workspace),
-        ticketTask: claimed.task,
-        seededFiles: seeded.files,
-        exportOptions: this.exportOptions,
-        persist,
-      });
+      if (isEpic) {
+        // Si una persona rechazó el plan anterior, el motivo viene en gateFeedback.
+        const planned = await this.planEpic(
+          composeTask(claimed.task, claimed.gateFeedback),
+          seeded.files,
+          sandbox,
+          runStartedAt,
+          persist,
+        );
+        plan = planned.plan;
+        summary = planned.summary;
+      } else {
+        const { result, totals } = await developWithReview({
+          llm: this.llm,
+          sandbox,
+          budget: this.budget,
+          startedAt: runStartedAt,
+          review: this.review,
+          qa: this.qa,
+          previousAcceptance: this.qa.enabled ? await this.previousAcceptance(claimed.id, run.id) : undefined,
+          task: composeTask(claimed.task, claimed.gateFeedback, workspace),
+          ticketTask: claimed.task,
+          seededFiles: seeded.files,
+          exportOptions: this.exportOptions,
+          persist,
+        });
 
-      summary = {
-        outcome: result.reason,
-        iterations: totals.iterations,
-        inputTokens: totals.input,
-        outputTokens: totals.output,
-        // Cortar por presupuesto no es un fallo del agente, pero sin dejar
-        // constancia del motivo el FAILED queda inexplicable en el dashboard.
-        error: result.budget ? `presupuesto agotado: ${result.budget}` : undefined,
-      };
+        summary = {
+          outcome: result.reason,
+          iterations: totals.iterations,
+          inputTokens: totals.input,
+          outputTokens: totals.output,
+          // Cortar por presupuesto no es un fallo del agente, pero sin dejar
+          // constancia del motivo el FAILED queda inexplicable en el dashboard.
+          error: result.budget ? `presupuesto agotado: ${result.budget}` : undefined,
+        };
+      }
     } catch (err) {
       summary = {
         outcome: 'error',
@@ -239,7 +259,8 @@ export class RunTicketUseCase {
     } finally {
       // ORDEN CRITICO: extraer, despues apagar. `stop()` es irreversible, y
       // lo que el agente escribio solo existe dentro del container.
-      if (started) {
+      // Una épica no deja código: su trabajo es el plan, que ya está en el ticket.
+      if (started && !isEpic) {
         artifact = await this.rescue(sandbox, run.id, persist, baseSha);
       }
       // El latido se corta DESPUES de la extraccion: sacar un workspace
@@ -250,6 +271,8 @@ export class RunTicketUseCase {
     }
 
     await this.tickets.finishRun(run.id, summary);
+
+    if (isEpic) return this.finishEpic(claimed, run.id, summary, plan, artifact);
 
     // Desde la fase 3 el agente no da el veredicto: una corrida completada
     // termina en un PR, y DONE lo deciden los checks de CI sobre ese PR
@@ -281,6 +304,70 @@ export class RunTicketUseCase {
     }
     const latest = (await this.tickets.findById(claimed.id)) ?? claimed;
     return { ok: true, ticket: latest, runId: run.id, summary, artifact, delivery };
+  }
+
+  /**
+   * El Tech Lead parte la épica (ADR 0028). Mismo sandbox sembrado que un
+   * Developer, para que lea el repo; sin tools de escritura.
+   */
+  private async planEpic(
+    task: string,
+    files: readonly string[],
+    sandbox: SandboxPort,
+    startedAt: number,
+    persist: (event: AgentEvent) => Promise<void>,
+  ): Promise<{ plan: PlanParse; summary: AgentRunSummary }> {
+    await persist({ type: 'phase', role: 'tech_lead', round: 1 });
+    const techo = this.budget.maxWallClockMs ?? DEFAULT_BUDGET.maxWallClockMs;
+    const result = await new AgentRunner(this.llm, sandbox, {
+      ...this.budget,
+      maxWallClockMs: Math.max(techo - (Date.now() - startedAt), 0),
+    }).run(techLeadTask(task, files), (e) => void persist(e), { role: TECH_LEAD, seededFiles: files });
+
+    const plan: PlanParse =
+      result.reason === 'completed'
+        ? parsePlan(result.output ?? null)
+        : { ok: false, reason: `El Tech Lead no terminó: ${result.reason}${result.budget ? ` (${result.budget})` : ''}.` };
+    await persist({
+      type: 'plan',
+      ok: plan.ok,
+      summary: plan.ok ? plan.plan.summary : '',
+      subtickets: plan.ok ? plan.plan.subtickets.length : 0,
+      ...(plan.ok ? {} : { reason: plan.reason }),
+    });
+    return {
+      plan,
+      summary: {
+        outcome: result.reason,
+        iterations: result.iterations,
+        inputTokens: result.usage.input,
+        outputTokens: result.usage.output,
+        error: result.budget ? `presupuesto agotado: ${result.budget}` : undefined,
+      },
+    };
+  }
+
+  /**
+   * Una épica con plan válido queda PLANNED, esperando que una persona lo
+   * apruebe: recién ahí se crean los hijos (ApproveEpicPlanUseCase).
+   */
+  private async finishEpic(
+    claimed: Ticket,
+    runId: string,
+    summary: AgentRunSummary,
+    plan: PlanParse | null,
+    artifact: ArtifactOutcome,
+  ): Promise<RunTicketResult> {
+    if (summary.outcome === 'completed' && plan?.ok) {
+      await this.tickets.savePlan(claimed.id, JSON.stringify(plan.plan));
+      await this.tickets.updateDelivery(claimed.id, { statusReason: null });
+      const planned = await this.tickets.transition(claimed.id, 'IN_PROGRESS', 'PLANNED');
+      return { ok: true, ticket: planned ?? { ...claimed, status: 'PLANNED' }, runId, summary, artifact };
+    }
+    const reason = plan && !plan.ok ? plan.reason : failureReason(summary);
+    await this.tickets.updateDelivery(claimed.id, { statusReason: reason });
+    const failed = await this.tickets.transition(claimed.id, 'IN_PROGRESS', 'FAILED');
+    return { ok: true, ticket: failed ?? { ...claimed, status: 'FAILED' }, runId, summary, artifact };
   }
 
   /**

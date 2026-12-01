@@ -39,6 +39,16 @@ export class EnqueueTicketUseCase {
     // FAILED tambien entra: es el camino de reintento. La maquina de estados
     // lo permite justamente para que un fallo -incluido el que escribe el
     // reaper cuando muere un worker- no sea un callejon sin salida.
+    // Una épica que ya tiene hijos no se vuelve a planificar: falló porque
+    // falló un hijo, y lo que se reintenta es ese hijo (ADR 0028).
+    if (ticket.kind === 'EPIC' && (await this.tickets.listChildren(ticket.id)).length > 0) {
+      return {
+        ok: false,
+        reason: 'invalid_status',
+        detail: 'La épica ya tiene hijos: reintentá el hijo que falló, no la épica',
+      };
+    }
+
     if (ticket.status === 'BACKLOG' || ticket.status === 'FAILED') {
       const assigned = await this.tickets.transition(ticket.id, ticket.status, 'ASSIGNED');
       if (!assigned) {

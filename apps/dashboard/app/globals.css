@@ -127,7 +127,8 @@ h2 {
 
 .board {
   display: grid;
-  grid-template-columns: repeat(6, minmax(180px, 1fr));
+  /* 7 columnas desde las épicas (ADR 0028): más angostas, y scroll si no entran. */
+  grid-template-columns: repeat(7, minmax(150px, 1fr));
   gap: 12px;
   overflow-x: auto;
 }
@@ -275,6 +276,13 @@ textarea {
   padding: 9px 11px;
   font-family: inherit;
   font-size: 14px;
+}
+
+/* El estilo de arriba es para campos de texto: un checkbox estirado al 100% se rompe. */
+input[type='checkbox'] {
+  width: auto;
+  padding: 0;
+  accent-color: var(--accent);
 }
 
 textarea {

@@ -60,7 +60,21 @@ export class EvaluateGatesUseCase {
     private readonly queue: QueuePort,
     private readonly config: GatesConfig,
     private readonly now: () => number = Date.now,
+    /**
+     * Avisa que el ticket llegó a DONE o a FAILED. Lo usa la épica para
+     * arrancar a los hermanos que dependían de él (ADR 0028). Best-effort:
+     * el barrido del worker cubre lo que esto no avise.
+     */
+    private readonly onSettled?: (ticketId: string) => Promise<void>,
   ) {}
+
+  private async settled(ticketId: string): Promise<void> {
+    try {
+      await this.onSettled?.(ticketId);
+    } catch {
+      /* lo levanta el barrido de épicas */
+    }
+  }
 
   async execute(ticketId: string): Promise<EvaluateGatesResult> {
     let ticket = await this.tickets.findById(ticketId);
@@ -96,6 +110,7 @@ export class EvaluateGatesUseCase {
               : null,
         });
         await this.tickets.transition(ticket.id, 'CHECKS_PASSED', 'DONE');
+        await this.settled(ticket.id);
         return { ticketId, outcome: 'done' };
       }
 
@@ -163,6 +178,7 @@ export class EvaluateGatesUseCase {
     if (attempts >= (this.config.maxAttempts ?? 3)) {
       await this.tickets.updateDelivery(ticketId, { statusReason: 'gates_exhausted' });
       await this.tickets.transition(ticketId, 'CHANGES_REQUESTED', 'FAILED');
+      await this.settled(ticketId);
       return { ticketId, outcome: 'gates_exhausted' };
     }
 

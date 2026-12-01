@@ -31,6 +31,10 @@ export function NewTicketForm() {
         }
         rows={5}
       />
+      <label className="muted" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <input type="checkbox" name="epic" />
+        Es una épica: un Tech Lead la parte en tickets y una persona aprueba el plan
+      </label>
       <SubmitButton />
     </form>
   );

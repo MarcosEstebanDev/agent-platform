@@ -1,4 +1,5 @@
 import type { LlmToolDefinition } from './ports/llm.port.js';
+import { MAX_SUBTICKETS } from './epic.js';
 import { QA_DIR } from './qa.js';
 
 /**
@@ -10,7 +11,7 @@ import { QA_DIR } from './qa.js';
  * write_file valen igual para todos los roles, sin copiarlos.
  */
 
-export type RoleName = 'developer' | 'reviewer' | 'qa';
+export type RoleName = 'developer' | 'reviewer' | 'qa' | 'tech_lead';
 
 /** Copia intacta del repo sembrado, para que el Reviewer vea el diff (ADR 0022). */
 export const SEED_ORIGINAL = '/opt/.seed-original';
@@ -193,4 +194,61 @@ Cómo trabajar:
   tools: [READ_FILE, WRITE_FILE, SUBMIT_QA_TOOL],
   finishTool: SUBMIT_QA,
   writableRoot: `/workspace/${QA_DIR}`,
+};
+
+export const SUBMIT_PLAN = 'submit_plan';
+
+const SUBMIT_PLAN_TOOL: LlmToolDefinition = {
+  name: SUBMIT_PLAN,
+  description:
+    'Entrega el plan de la epica y termina tu turno. Usala una sola vez, al final. ' +
+    `Entre 1 y ${MAX_SUBTICKETS} subtickets; dependsOn solo puede nombrar la key de un subticket anterior.`,
+  parameters: {
+    type: 'object',
+    properties: {
+      summary: { type: 'string', description: 'Como partiste la epica y por que' },
+      subtickets: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            key: { type: 'string', description: 'Identificador corto, ej: "1"' },
+            title: { type: 'string', description: 'Titulo del ticket, para humanos' },
+            task: { type: 'string', description: 'La instruccion completa para el agente que lo va a implementar' },
+            dependsOn: { type: 'string', description: 'key del subticket que tiene que estar terminado antes (opcional)' },
+          },
+          required: ['key', 'title', 'task'],
+        },
+      },
+    },
+    required: ['summary', 'subtickets'],
+  },
+};
+
+/**
+ * El Tech Lead parte una épica en tickets (ADR 0028). Lee el repo para que
+ * el plan encaje con lo que existe, pero no escribe nada: su salida es un
+ * plan que una persona aprueba antes de que exista un solo ticket.
+ */
+export const TECH_LEAD: AgentRole = {
+  name: 'tech_lead',
+  systemPrompt: `Sos el Tech Lead. Te dan una épica y tenés que partirla en tickets chicos que otros agentes
+van a implementar, cada uno en su propio Pull Request. No escribís código.
+
+Cómo planificar:
+- Leé con read_file lo que necesites del repo para entender dónde va cada cambio (package.json,
+  el código y los tests relacionados).
+- Cada subticket tiene que poder implementarse y testearse solo, en un PR chico, y su tarea tiene
+  que ser autosuficiente: el agente que la reciba no ve la épica ni los otros tickets. Decí qué
+  archivos crear o modificar, qué exportar y qué tests agregar.
+- Usá dependsOn solo cuando un ticket necesita el código de otro (por ejemplo, porque lo importa).
+  Si son independientes, no pongas dependencia: así pueden correr en paralelo.
+- Cada ticket depende de UNO como máximo, y arranca sobre la rama de ese: solo ve el código de su
+  cadena. Si un ticket necesita el código de dos anteriores, encadená esos dos entre sí
+  (B depende de A, C depende de B): así la rama de C tiene A y B.
+- Si la épica dice cómo repartir el código (por ejemplo, un archivo por parte), respetalo.
+- Entre 1 y ${MAX_SUBTICKETS} subtickets. No agregues trabajo que la épica no pide.
+- Terminá SIEMPRE llamando a submit_plan, una sola vez.`,
+  tools: [READ_FILE, SUBMIT_PLAN_TOOL],
+  finishTool: SUBMIT_PLAN,
 };

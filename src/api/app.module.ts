@@ -2,6 +2,11 @@ import { APP_GUARD } from '@nestjs/core';
 import { WriteAccessGuard } from './write-access.guard.js';
 import { Inject, Injectable, Module, type OnApplicationShutdown } from '@nestjs/common';
 import { EnqueueTicketUseCase } from '../application/enqueue-ticket.use-case.js';
+import {
+  ApproveEpicPlanUseCase,
+  ReconcileEpicUseCase,
+  RejectEpicPlanUseCase,
+} from '../application/epic.use-case.js';
 import { EvaluateGatesUseCase } from '../application/evaluate-gates.use-case.js';
 import { OpenPullRequestUseCase } from '../application/open-pull-request.use-case.js';
 import { TicketCalendarUseCase } from '../application/ticket-calendar.use-case.js';
@@ -21,6 +26,9 @@ import { TicketsController } from './tickets.controller.js';
 import {
   ENQUEUE_TICKET,
   EVALUATE_GATES,
+  RECONCILE_EPIC,
+  APPROVE_EPIC_PLAN,
+  REJECT_EPIC_PLAN,
   GITHUB_CONFIG,
   OPEN_PULL_REQUEST,
   PRISMA,
@@ -82,6 +90,25 @@ export class QueueShutdown implements OnApplicationShutdown {
         new EnqueueTicketUseCase(tickets, queue),
       inject: [TICKET_REPOSITORY, QUEUE],
     },
+    // Épicas (ADR 0028): aprobar o rechazar el plan, y reconciliar con los hijos.
+    {
+      provide: RECONCILE_EPIC,
+      useFactory: (tickets: TicketRepositoryPort, enqueue: EnqueueTicketUseCase) =>
+        new ReconcileEpicUseCase(tickets, enqueue),
+      inject: [TICKET_REPOSITORY, ENQUEUE_TICKET],
+    },
+    {
+      provide: APPROVE_EPIC_PLAN,
+      useFactory: (tickets: TicketRepositoryPort, reconcile: ReconcileEpicUseCase) =>
+        new ApproveEpicPlanUseCase(tickets, reconcile),
+      inject: [TICKET_REPOSITORY, RECONCILE_EPIC],
+    },
+    {
+      provide: REJECT_EPIC_PLAN,
+      useFactory: (tickets: TicketRepositoryPort, enqueue: EnqueueTicketUseCase) =>
+        new RejectEpicPlanUseCase(tickets, enqueue),
+      inject: [TICKET_REPOSITORY, ENQUEUE_TICKET],
+    },
     {
       provide: TICKET_CALENDAR,
       useFactory: (tickets: TicketRepositoryPort) => new TicketCalendarUseCase(tickets),
@@ -104,16 +131,23 @@ export class QueueShutdown implements OnApplicationShutdown {
     },
     {
       provide: EVALUATE_GATES,
-      useFactory: (tickets: TicketRepositoryPort, queue: QueuePort, github: GitHubConfig | null) =>
+      useFactory: (
+        tickets: TicketRepositoryPort,
+        queue: QueuePort,
+        github: GitHubConfig | null,
+        epics: ReconcileEpicUseCase,
+      ) =>
         github
           ? new EvaluateGatesUseCase(
               tickets,
               new GitHubRestAdapter({ token: github.token }),
               queue,
               readGatesConfig(github.repo),
+              Date.now,
+              (ticketId) => epics.afterChildChanged(ticketId),
             )
           : null,
-      inject: [TICKET_REPOSITORY, QUEUE, GITHUB_CONFIG],
+      inject: [TICKET_REPOSITORY, QUEUE, GITHUB_CONFIG, RECONCILE_EPIC],
     },
   ],
 })

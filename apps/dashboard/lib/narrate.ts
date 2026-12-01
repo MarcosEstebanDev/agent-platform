@@ -52,6 +52,8 @@ const STATE_TEXT: Record<string, { icon: string; text: string; tone: Tone }> = {
   CHECKS_RUNNING: { icon: '⏳', text: 'GitHub está corriendo los tests (CI)', tone: 'info' },
   CHECKS_PASSED: { icon: '🟢', text: 'CI en verde', tone: 'ok' },
   CHANGES_REQUESTED: { icon: '🔴', text: 'CI rechazó el PR', tone: 'fail' },
+  PLANNED: { icon: '🧭', text: 'Plan listo: espera que una persona lo apruebe', tone: 'warn' },
+  DELEGATED: { icon: '🧩', text: 'Plan aprobado: los tickets hijos están trabajando', tone: 'info' },
   DONE: { icon: '✅', text: 'DONE: CI aprobó el trabajo', tone: 'ok' },
   FAILED: { icon: '❌', text: 'FAILED', tone: 'fail' },
 };
@@ -82,6 +84,13 @@ export function narrateHistory(ev: HistoryEvent): ConsoleLine[] {
       // asignacion nueva: contarlo asi es lo que hace entendible el ciclo.
       if (to === 'ASSIGNED' && p.from === 'CHANGES_REQUESTED') {
         return [{ ...base, key, icon: '🔁', text: 'Reintento: vuelve al agente con el feedback de CI', tone: 'warn' }];
+      }
+      // La épica no tiene CI: su DONE sale de los hijos (ADR 0028).
+      if (to === 'DONE' && p.from === 'DELEGATED') {
+        return [{ ...base, key, icon: '✅', text: 'DONE: todos los tickets hijos terminaron', tone: 'ok' }];
+      }
+      if (to === 'ASSIGNED' && p.from === 'PLANNED') {
+        return [{ ...base, key, icon: '↩️', text: 'Plan rechazado: el Tech Lead vuelve a planificar', tone: 'warn' }];
       }
       if (to === 'ASSIGNED' && p.from === 'FAILED') {
         return [{ ...base, key, icon: '🔄', text: 'Reintento manual: alguien volvió a ejecutar el ticket', tone: 'warn' }];
@@ -199,6 +208,9 @@ export function narrateRunEvent(run: RunInfo, n: number, ev: RunEvent): ConsoleL
       if (p.role === 'reviewer') {
         return [{ ...base, icon: '🔍', text: `El Reviewer revisa el cambio (ronda ${round})`, tone: 'info' }];
       }
+      if (p.role === 'tech_lead') {
+        return [{ ...base, icon: '🧭', text: 'El Tech Lead lee el repo y parte la épica en tickets', tone: 'info' }];
+      }
       if (p.role === 'qa') {
         return [{ ...base, icon: '🧪', text: 'QA escribe tests de aceptación antes de que exista el código', tone: 'info' }];
       }
@@ -206,6 +218,16 @@ export function narrateRunEvent(run: RunInfo, n: number, ev: RunEvent): ConsoleL
       // Trazas de antes de QA no traen cause: entonces era siempre el Reviewer.
       const why = p.cause === 'qa' ? 'los tests de QA que fallaron' : 'lo que pidió el Reviewer';
       return [{ ...base, icon: '🛠️', text: `El Developer corrige ${why} (ronda ${round})`, tone: 'info' }];
+    }
+
+    // Fase 4c (ADR 0028): el plan del Tech Lead.
+    case 'plan': {
+      if (!p.ok) {
+        return [{ ...base, icon: '🧭', text: `Plan inválido: ${clip(String(p.reason ?? ''))}`, tone: 'fail' }];
+      }
+      const n = Number(p.subtickets ?? 0);
+      const summary = p.summary ? `: ${clip(String(p.summary))}` : '';
+      return [{ ...base, icon: '🧭', text: `El Tech Lead propone ${n} ${n === 1 ? 'ticket' : 'tickets'}${summary}`, tone: 'ok' }];
     }
 
     // Fase 4b (ADR 0026): QA y sus tests, que el Developer no ve.
@@ -347,6 +369,7 @@ const ROLE_LABEL: Record<string, { name: string; done: string }> = {
   developer: { name: 'El Developer', done: 'da su parte por hecha' },
   qa: { name: 'QA', done: 'terminó de escribir sus tests' },
   reviewer: { name: 'El Reviewer', done: 'terminó la revisión' },
+  tech_lead: { name: 'El Tech Lead', done: 'terminó el plan' },
 };
 
 /** Arranque y cierre de cada corrida, que no son eventos de la traza. */

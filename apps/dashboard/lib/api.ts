@@ -18,8 +18,12 @@ export type TicketStatus =
   | 'CHECKS_RUNNING'
   | 'CHECKS_PASSED'
   | 'CHANGES_REQUESTED'
+  | 'PLANNED'
+  | 'DELEGATED'
   | 'DONE'
   | 'FAILED';
+
+export type TicketKind = 'TASK' | 'EPIC';
 
 /**
  * Columnas del tablero. Los cuatro estados del PR van juntos en "En review":
@@ -35,6 +39,8 @@ export const COLUMNS: ReadonlyArray<{ label: string; statuses: readonly TicketSt
     label: 'EN REVIEW',
     statuses: ['PR_OPEN', 'CHECKS_RUNNING', 'CHECKS_PASSED', 'CHANGES_REQUESTED'],
   },
+  // Épicas (ADR 0028): esperando que aprueben el plan, o con hijos trabajando.
+  { label: 'ÉPICAS', statuses: ['PLANNED', 'DELEGATED'] },
   { label: 'DONE', statuses: ['DONE'] },
   { label: 'FAILED', statuses: ['FAILED'] },
 ];
@@ -51,6 +57,10 @@ export interface Ticket {
   title: string;
   task: string;
   status: TicketStatus;
+  kind: TicketKind;
+  parentId: string | null;
+  dependsOnId: string | null;
+  baseBranch: string | null;
   branch: string | null;
   prNumber: number | null;
   prUrl: string | null;
@@ -87,6 +97,7 @@ export interface AgentEventRecord {
     | 'workspace_seeded'
     | 'phase'
     | 'review'
+    | 'plan'
     | 'qa_tests'
     | 'qa'
     | 'dependencies_installed'
@@ -133,6 +144,23 @@ export function listCalendar(from: string, to: string): Promise<CalendarEntry[]>
 
 export function getTicket(id: string): Promise<Ticket> {
   return get<Ticket>(`/tickets/${id}`);
+}
+
+export interface PlannedSubticket {
+  key: string;
+  title: string;
+  task: string;
+  dependsOn?: string;
+}
+
+/** El plan del Tech Lead y los hijos que ya existen (ADR 0028). */
+export interface EpicView {
+  plan: { summary: string; subtickets: PlannedSubticket[] } | null;
+  children: Ticket[];
+}
+
+export function getEpic(id: string): Promise<EpicView> {
+  return get<EpicView>(`/tickets/${id}/children`);
 }
 
 export function listRuns(ticketId: string): Promise<AgentRun[]> {

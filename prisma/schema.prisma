@@ -19,8 +19,16 @@ enum TicketStatus {
   CHECKS_RUNNING
   CHECKS_PASSED
   CHANGES_REQUESTED
+  PLANNED
+  DELEGATED
   DONE
   FAILED
+}
+
+/// TASK termina en un PR; EPIC, en tickets hijos (ADR 0028).
+enum TicketKind {
+  TASK
+  EPIC
 }
 
 model Ticket {
@@ -29,6 +37,18 @@ model Ticket {
   /// La instrucción que recibe el agente.
   task      String
   status    TicketStatus @default(BACKLOG)
+
+  kind        TicketKind @default(TASK)
+  /// La épica que lo creó.
+  parentId    String?    @map("parent_id")
+  parent      Ticket?    @relation("EpicChildren", fields: [parentId], references: [id])
+  children    Ticket[]   @relation("EpicChildren")
+  /// El hermano que tiene que estar en DONE antes de que este arranque.
+  dependsOnId String?    @map("depends_on_id")
+  /// Rama sobre la que trabaja y contra la que abre el PR. Null = la base del repo.
+  baseBranch  String?    @map("base_branch")
+  /// El plan del Tech Lead como JSON. Solo épicas.
+  plan        String?
 
   /// Rama donde vive el trabajo. Se guarda apenas se pushea, antes del PR:
   /// si el PR falla, reintentar no reejecuta al agente.
@@ -53,6 +73,7 @@ model Ticket {
   history TicketEvent[]
 
   @@index([status])
+  @@index([parentId])
   /// El webhook de GitHub solo conoce el numero de PR.
   @@index([prNumber])
   @@map("tickets")
