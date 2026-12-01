@@ -1,5 +1,6 @@
 import { StatusBadge } from '@/components/badges';
 import { PlanDecision } from '@/components/plan-decision';
+import { PlanEditor } from '@/components/plan-editor';
 import type { EpicView, Ticket } from '@/lib/api';
 
 /**
@@ -50,7 +51,12 @@ export function EpicPanel({ epic, view, owner }: { epic: Ticket; view: EpicView;
               ))}
             </ol>
           )}
-          {owner && epic.status === 'PLANNED' ? <PlanDecision id={epic.id} /> : null}
+          {owner && epic.status === 'PLANNED' ? (
+            <>
+              <PlanEditor id={epic.id} summary={view.plan.summary} subtickets={view.plan.subtickets} />
+              <PlanDecision id={epic.id} />
+            </>
+          ) : null}
           {!owner && epic.status === 'PLANNED' ? (
             <p className="muted">Esperando que una persona apruebe o rechace el plan.</p>
           ) : null}

@@ -278,6 +278,16 @@ textarea {
   font-size: 14px;
 }
 
+select {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-family: inherit;
+  font-size: 13px;
+}
+
 /* El estilo de arriba es para campos de texto: un checkbox estirado al 100% se rompe. */
 input[type='checkbox'] {
   width: auto;

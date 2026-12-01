@@ -160,3 +160,30 @@ export function epicVerdict(children: readonly Pick<Ticket, 'title' | 'status'>[
   const done = children.filter((c) => c.status === 'DONE').length;
   return done === children.length ? { status: 'DONE' } : { status: 'DELEGATED', done, total: children.length };
 }
+
+const REJECTION_HEADER = 'Una persona rechazó planes anteriores. Motivos, del más viejo al más nuevo:';
+const MAX_REJECTIONS = 5;
+
+/**
+ * El feedback para el Tech Lead después de un rechazo (backlog #7). Suma el
+ * motivo nuevo a los anteriores en vez de pisarlos: en la demo de la 4c hubo
+ * 4 rechazos, y en cada uno había que repetir lo que seguía valiendo.
+ */
+export function rejectionFeedback(previous: string | null, motive: string): string {
+  const motives = previousMotives(previous);
+  motives.push(motive.replace(/\s+/g, ' ').trim() || 'Sin motivo.');
+  const kept = motives.slice(-MAX_REJECTIONS);
+  return [
+    REJECTION_HEADER,
+    ...kept.map((m) => `- ${m}`),
+    'Hacé un plan nuevo que tenga en cuenta TODOS estos motivos.',
+  ].join('\n');
+}
+
+function previousMotives(feedback: string | null): string[] {
+  if (!feedback?.startsWith(REJECTION_HEADER)) return [];
+  return feedback
+    .split('\n')
+    .filter((l) => l.startsWith('- '))
+    .map((l) => l.slice(2));
+}

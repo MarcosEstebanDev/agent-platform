@@ -78,6 +78,12 @@ export class RunTicketUseCase {
     private readonly exportOptions: ExportOptions = {},
     private readonly review: ReviewConfig = DEFAULT_REVIEW,
     private readonly qa: QaConfig = DEFAULT_QA,
+    /**
+     * Modelo del Tech Lead, si es otro que el del Developer (TECH_LEAD_LLM_*).
+     * La calidad de una épica depende de este modelo más que de ningún otro
+     * (ADR 0028): un plan malo se multiplica por cada hijo.
+     */
+    private readonly techLeadLlm?: LlmPort,
   ) {}
 
   async execute(
@@ -319,7 +325,7 @@ export class RunTicketUseCase {
   ): Promise<{ plan: PlanParse; summary: AgentRunSummary }> {
     await persist({ type: 'phase', role: 'tech_lead', round: 1 });
     const techo = this.budget.maxWallClockMs ?? DEFAULT_BUDGET.maxWallClockMs;
-    const result = await new AgentRunner(this.llm, sandbox, {
+    const result = await new AgentRunner(this.techLeadLlm ?? this.llm, sandbox, {
       ...this.budget,
       maxWallClockMs: Math.max(techo - (Date.now() - startedAt), 0),
     }).run(techLeadTask(task, files), (e) => void persist(e), { role: TECH_LEAD, seededFiles: files });

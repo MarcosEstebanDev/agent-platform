@@ -18,9 +18,9 @@ Leyenda: 🔴 bug · 🟡 deuda o límite conocido · 🟢 feature · 👤 lo ha
 
 | # | Ítem | Por qué | Origen |
 |---|---|---|---|
-| 5 | 🟢 **Editar el plan a mano** antes de aprobar (por ejemplo, corregir un `dependsOn`) | Rechazar y replanificar cuesta tokens y un modelo chico puede no corregirlo nunca: hicieron falta 4 rechazos | Demo 4c |
-| 6 | 🟢 Modelo propio para el Tech Lead (`TECH_LEAD_LLM_*`) | La calidad de la épica depende del modelo del Tech Lead más que la de cualquier otro rol | ADR 0028 |
-| 7 | 🟡 Historial de motivos de rechazo del plan | Cada rechazo pisa el anterior y quien rechaza tiene que repetir lo que sigue valiendo | ADR 0028 |
+| 5 | ~~🟢 Editar el plan a mano~~ ✅ 2026-12-01: `POST /tickets/:id/plan` + editor en el dashboard, verificado corrigiendo un `dependsOn` real | Rechazar y replanificar cuesta tokens y un modelo chico puede no corregirlo nunca: hicieron falta 4 rechazos | Demo 4c |
+| 6 | ~~🟢 Modelo propio para el Tech Lead~~ ✅ 2026-12-01: `TECH_LEAD_LLM_*` | La calidad de la épica depende del modelo del Tech Lead más que la de cualquier otro rol | ADR 0028 |
+| 7 | ~~🟡 Historial de motivos de rechazo~~ ✅ 2026-12-01: se acumulan (máximo 5) | Cada rechazo pisa el anterior y quien rechaza tiene que repetir lo que sigue valiendo | ADR 0028 |
 | 8 | ~~🔴 `PrismaTicketRepository.transition` no valida la lista blanca~~ ✅ 2026-12-01: `assertTransition` antes de tocar la base, verificado contra Postgres | Un caso de uso con un bug podría hacer una transición prohibida en producción y los tests no lo verían | Revisión 4c |
 | 9 | ~~🔴 Groq 400 `Parsing failed`~~ ✅ ya estaba resuelto: `output_parse_failed` es rechazo no fatal desde el PR #9 (commit `ea4bb2a`, 2026-11-28) | | Eval 2 |
 | 10 | 🟡 Casos de eval donde gpt-oss falle (tareas sobre código existente, más largas) | Sin eso no se puede medir si el Reviewer o QA valen lo que cuestan; hoy los dos están apagados | Specs 008 y 009 |

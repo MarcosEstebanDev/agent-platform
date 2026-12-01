@@ -186,3 +186,64 @@ test('el barrido solo toca épicas', async () => {
   await reconcile.sweep();
   assert.equal((await tickets.findById('SUELTO'))?.status, 'FAILED');
 });
+
+test('con un modelo propio, el Tech Lead usa ese y no el del Developer', async () => {
+  const tickets = new FakeTicketRepository();
+  const developer = new FakeLlm([]);
+  const techLead = new FakeLlm([submitPlan()]);
+  const useCase = new RunTicketUseCase(
+    tickets,
+    developer,
+    new FakeSandboxFactory(),
+    deliveryFor(tickets),
+    {},
+    undefined,
+    {},
+    undefined,
+    undefined,
+    techLead,
+  );
+  const epic = await tickets.create({ title: 'E', task: 'x', kind: 'EPIC' });
+
+  const result = await useCase.execute(epic.id);
+
+  assert.ok(result.ok);
+  assert.equal(result.ticket.status, 'PLANNED');
+  assert.equal(techLead.calls, 1);
+  assert.equal(developer.calls, 0);
+});
+
+test('rechazar dos veces le pasa al Tech Lead los dos motivos', async () => {
+  const { tickets, reject } = build();
+  const epicId = await plannedEpic(tickets);
+
+  await reject.execute(epicId, 'Cada parte en su archivo');
+  tickets.patch(epicId, { status: 'PLANNED' });
+  await reject.execute(epicId, 'Usá dependsOn');
+
+  const feedback = (await tickets.findById(epicId))?.gateFeedback ?? '';
+  assert.match(feedback, /Cada parte en su archivo/);
+  assert.match(feedback, /Usá dependsOn/);
+});
+
+test('una persona edita el plan: se valida igual, y aprobar usa el editado', async () => {
+  const { tickets, approve } = build();
+  const epicId = await plannedEpic(tickets);
+  const { EditEpicPlanUseCase } = await import('./epic.use-case.js');
+  const edit = new EditEpicPlanUseCase(tickets);
+
+  // Un ciclo o una dependencia hacia adelante no pasan, venga de quien venga.
+  const bad = await edit.execute(epicId, { summary: 'x', subtickets: [{ key: '1', title: 'a', task: 'a', dependsOn: '2' }, { key: '2', title: 'b', task: 'b' }] });
+  assert.equal(bad.ok, false);
+
+  // El caso de la demo: el modelo no puso el dependsOn y la persona lo agrega.
+  const fixed = { ...PLAN, subtickets: PLAN.subtickets.map((s) => (s.key === '2' ? { ...s, dependsOn: '1' } : s)) };
+  const ok = await edit.execute(epicId, fixed);
+  assert.ok(ok.ok);
+  assert.equal(ok.epic.statusReason, 'plan_edited');
+
+  const approved = await approve.execute(epicId);
+  assert.ok(approved.ok);
+  const [area, perimetro] = approved.children;
+  assert.equal(perimetro!.dependsOnId, area!.id);
+});

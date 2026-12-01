@@ -107,3 +107,19 @@ test('dos dependencias distintas en un subticket invalidan el plan', () => {
   assert.equal(r.ok, false);
   if (!r.ok) assert.match(r.reason, /más de una dependencia/);
 });
+
+test('cada rechazo suma su motivo a los anteriores, con tope', async () => {
+  const { rejectionFeedback } = await import('./epic.js');
+  const first = rejectionFeedback(null, 'Cada parte en su archivo');
+  const second = rejectionFeedback(first, 'Usá dependsOn');
+  assert.match(second, /- Cada parte en su archivo\n- Usá dependsOn/);
+  assert.match(second, /TODOS estos motivos/);
+
+  let many: string | null = null;
+  for (let i = 1; i <= 7; i++) many = rejectionFeedback(many, `motivo ${i}`);
+  assert.doesNotMatch(many!, /motivo 2\b/);
+  assert.match(many!, /motivo 3[\s\S]*motivo 7/);
+
+  // Un feedback que no es de rechazos (por ejemplo, de CI) no se arrastra.
+  assert.doesNotMatch(rejectionFeedback('CI falló: test X', 'nuevo'), /CI falló/);
+});

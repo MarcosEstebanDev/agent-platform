@@ -26,7 +26,12 @@ la plataforma como cualquier otro: QA, Developer, Reviewer, PR y CI.
      (`parentId` y `dependsOnId`) y la épica pasa a **`DELEGATED`**. Se
      encolan los hijos sin dependencia.
    - **Rechazar con un motivo** (`POST /tickets/:id/plan/reject`): la épica
-     vuelve a la cola y el Tech Lead replanifica con el motivo como feedback.
+     vuelve a la cola y el Tech Lead replanifica con **todos** los motivos
+     de los rechazos anteriores (hasta 5).
+   - **Editar el plan** (`POST /tickets/:id/plan`) antes de aprobar: cambiar
+     títulos, tareas o dependencias, o sacar subtickets. Se valida igual que
+     el plan del Tech Lead, y la historia registra `plan_edited`.
+   - El Tech Lead puede usar otro modelo que el Developer (`TECH_LEAD_LLM_*`).
 6. Cuando un hijo llega a `DONE`, se encolan los hermanos que dependían de él.
    Esos hermanos arrancan **sobre la rama de su dependencia** y abren el PR
    **contra esa rama** (PRs encadenados).
@@ -99,3 +104,11 @@ playground, con todo corriendo en local:
 De la demo salieron dos cambios: el prompt del Tech Lead ahora pide encadenar
 cuando un ticket necesita el código de dos anteriores, y el tablero tiene una
 columna "ÉPICAS".
+
+**Tercera épica, *editor del plan* (2026-12-01):** `gpt-oss-20b` volvió a
+olvidarse una dependencia (`cuadruple` importa `doble`, pero el plan las
+dejaba independientes). Una persona la corrigió con el editor del dashboard
+sin replanificar, y aprobó. PR #19 (doble) contra `main` y PR #20
+(cuádruple, con su test) contra la rama de doble. El primer intento de
+cuádruple terminó sin cambios porque el modelo cortó su turno sin escribir;
+al reintentar el hijo, la épica llegó a `DONE`.
