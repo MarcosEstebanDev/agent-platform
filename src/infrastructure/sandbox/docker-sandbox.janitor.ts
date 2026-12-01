@@ -5,6 +5,7 @@ import type {
   SandboxJanitorPort,
 } from '../../domain/ports/sandbox-janitor.port.js';
 import { RUN_LABEL } from './docker.sandbox.js';
+import { managedFilterArgs } from './instance.js';
 
 const run = promisify(execFile);
 
@@ -19,12 +20,19 @@ const run = promisify(execFile);
  * está vivo lo dice la base, y esa decisión vive en el caso de uso.
  */
 export class DockerSandboxJanitor implements SandboxJanitorPort {
+  /**
+   * @param instance La instancia de este worker (ADR 0029). Solo se barren
+   *   sus containers: los de otra instancia, o los de antes de este label,
+   *   no son de esta base y no se pueden juzgar desde acá.
+   */
+  constructor(private readonly instance: string) {}
+
   async listManaged(): Promise<ManagedSandbox[]> {
     let ids: string[];
     try {
       const { stdout } = await run(
         'docker',
-        ['ps', '-a', '--filter', `label=${RUN_LABEL}`, '--format', '{{.ID}}'],
+        ['ps', '-a', ...managedFilterArgs(RUN_LABEL, this.instance), '--format', '{{.ID}}'],
         { timeout: 15_000 },
       );
       ids = stdout.split('\n').map((l) => l.trim()).filter(Boolean);

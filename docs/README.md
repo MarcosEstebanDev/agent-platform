@@ -42,6 +42,7 @@ Una spec puede describir algo que todavía no existe; un ADR nunca.
 | [0026](adr/0026-qa-escribe-antes-y-a-ciegas.md) | QA escribe los tests antes del código, y el Developer no los ve | Aceptada |
 | [0027](adr/0027-lo-que-mostro-la-demo-de-qa.md) | Lo que mostró la primera demo con QA y Reviewer juntos | Aceptada |
 | [0028](adr/0028-epicas-con-plan-aprobado.md) | Épicas: el Tech Lead propone un plan, una persona lo aprueba, y los hijos encadenan sus PRs | Aceptada |
+| [0029](adr/0029-janitor-por-instancia.md) | Cada janitor barre solo los sandboxes de su instancia | Aceptada |
 
 ## Comportamiento (Spec)
 

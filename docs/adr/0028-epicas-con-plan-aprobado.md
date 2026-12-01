@@ -55,8 +55,10 @@ orden, y había que decidir tres cosas:
 - ⚠️ **Los PRs encadenados se mergean en orden.** Si se mergea el de C antes
   que el de B, GitHub lo mergea contra la rama de B y no contra `main`. Es el
   mismo cuidado que pidieron los PRs #1–#6.
-- ⚠️ **Cada rechazo pisa el motivo anterior**, porque `gateFeedback` guarda
-  uno solo. Quien rechaza tiene que repetir lo que siga valiendo.
+- ~~Cada rechazo pisa el motivo anterior.~~ Resuelto el 2026-12-01: los
+  motivos se acumulan. Además, una persona puede **editar el plan** antes de
+  aprobarlo: en la demo hicieron falta 4 rechazos para algo que se arreglaba
+  cambiando un `dependsOn`.
 - ⚠️ **Un modelo chico planifica mal.** Con qwen 7B, el rechazo con motivo
   no corrigió el plan. La calidad de la épica depende del modelo del Tech
   Lead más que la de cualquier otro rol.

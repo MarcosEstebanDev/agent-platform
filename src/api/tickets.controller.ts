@@ -15,6 +15,7 @@ import {
 import type { EnqueueTicketUseCase } from '../application/enqueue-ticket.use-case.js';
 import type {
   ApproveEpicPlanUseCase,
+  EditEpicPlanUseCase,
   EpicActionResult,
   RejectEpicPlanUseCase,
 } from '../application/epic.use-case.js';
@@ -25,6 +26,7 @@ import type { TicketStatus } from '../domain/ticket.js';
 import { readPlan } from '../domain/epic.js';
 import {
   APPROVE_EPIC_PLAN,
+  EDIT_EPIC_PLAN,
   ENQUEUE_TICKET,
   REJECT_EPIC_PLAN,
   TICKET_CALENDAR,
@@ -53,6 +55,7 @@ export class TicketsController {
     @Inject(TICKET_CALENDAR) private readonly calendar: TicketCalendarUseCase,
     @Inject(APPROVE_EPIC_PLAN) private readonly approvePlan: ApproveEpicPlanUseCase,
     @Inject(REJECT_EPIC_PLAN) private readonly rejectPlan: RejectEpicPlanUseCase,
+    @Inject(EDIT_EPIC_PLAN) private readonly editPlan: EditEpicPlanUseCase,
   ) {}
 
   @Post()
@@ -132,6 +135,15 @@ export class TicketsController {
   @Post(':id/plan/approve')
   async approve(@Param('id') id: string) {
     return epicResponse(await this.approvePlan.execute(id));
+  }
+
+  /** Una persona corrige el plan antes de aprobarlo. Se valida igual que el del Tech Lead. */
+  @Post(':id/plan')
+  async edit(@Param('id') id: string, @Body() body: unknown) {
+    if (typeof body !== 'object' || body === null) throw new BadRequestException('Se espera el plan como JSON');
+    const result = await this.editPlan.execute(id, body as Record<string, unknown>);
+    if (!result.ok && result.reason === 'invalid_plan') throw new BadRequestException(result.detail);
+    return epicResponse(result);
   }
 
   /** Una persona rechaza el plan: el Tech Lead vuelve a planificar con el motivo. */

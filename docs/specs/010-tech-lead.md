@@ -1,6 +1,6 @@
 # Spec 010 — Tech Lead: épicas partidas en tickets
 
-**Fase:** 4c · **Estado:** Implementada (falta verificar los hijos de punta a punta) · [ADR 0028](../adr/0028-epicas-con-plan-aprobado.md)
+**Fase:** 4c · **Estado:** Implementada y verificada · [ADR 0028](../adr/0028-epicas-con-plan-aprobado.md)
 
 ## Objetivo
 
@@ -26,7 +26,12 @@ la plataforma como cualquier otro: QA, Developer, Reviewer, PR y CI.
      (`parentId` y `dependsOnId`) y la épica pasa a **`DELEGATED`**. Se
      encolan los hijos sin dependencia.
    - **Rechazar con un motivo** (`POST /tickets/:id/plan/reject`): la épica
-     vuelve a la cola y el Tech Lead replanifica con el motivo como feedback.
+     vuelve a la cola y el Tech Lead replanifica con **todos** los motivos
+     de los rechazos anteriores (hasta 5).
+   - **Editar el plan** (`POST /tickets/:id/plan`) antes de aprobar: cambiar
+     títulos, tareas o dependencias, o sacar subtickets. Se valida igual que
+     el plan del Tech Lead, y la historia registra `plan_edited`.
+   - El Tech Lead puede usar otro modelo que el Developer (`TECH_LEAD_LLM_*`).
 6. Cuando un hijo llega a `DONE`, se encolan los hermanos que dependían de él.
    Esos hermanos arrancan **sobre la rama de su dependencia** y abren el PR
    **contra esa rama** (PRs encadenados).
@@ -77,9 +82,33 @@ playground, con todo corriendo en local:
   agotó su cuota diaria (199.157 de 200.000 tokens). qwen no supo usar el
   feedback: primero dio 5 tickets sobre un solo archivo y después repitió la
   dependencia equivocada. No se aprobó ninguno de los dos.
-- ⏳ **Falta correr los hijos de punta a punta** (PRs encadenados y épica en
-  `DONE`) con cuota de Groq. Ese camino está cubierto con tests unitarios.
+
+**Segunda épica, *geometría encadenada*, verificada de punta a punta** con
+`gpt-oss-20b`, que tiene su propia cuota diaria en Groq:
+
+- `qwen3.8-27b` armó 3 planes y en los 3 perdió las dependencias: escribía
+  `dependsOn_key_de_area` en vez de `dependsOn`, y el parser lo ignoraba en
+  silencio. Ahora cualquier campo `depends*` cuenta como dependencia y el
+  esquema declara `additionalProperties: false`.
+- `gpt-oss-20b` armó el plan correcto (1 → 2 → 3), y una persona lo aprobó.
+- Los PRs quedaron encadenados: #16 (área) contra `main`, #17 (perímetro)
+  contra la rama de área y #18 (esCuadrado) contra la rama de perímetro. Los
+  tres en `DONE` por CI, y la épica en `DONE`.
+- 🔴 `esCuadrado` falló la primera vez porque **el janitor del otro worker**
+  (el que apunta a Railway, en el mismo Docker) destruyó su sandbox. Al
+  reintentar el hijo, la épica volvió de `FAILED` a `DELEGATED` sola, y
+  después a `DONE`. El bug del janitor está en el backlog (#2, ADR 0029).
+- ⚠️ El PR #18 no trajo el test de `esCuadrado` y CI quedó verde igual. QA
+  estaba apagado: es el caso que QA existe para agarrar.
 
 De la demo salieron dos cambios: el prompt del Tech Lead ahora pide encadenar
 cuando un ticket necesita el código de dos anteriores, y el tablero tiene una
 columna "ÉPICAS".
+
+**Tercera épica, *editor del plan* (2026-12-01):** `gpt-oss-20b` volvió a
+olvidarse una dependencia (`cuadruple` importa `doble`, pero el plan las
+dejaba independientes). Una persona la corrigió con el editor del dashboard
+sin replanificar, y aprobó. PR #19 (doble) contra `main` y PR #20
+(cuádruple, con su test) contra la rama de doble. El primer intento de
+cuádruple terminó sin cambios porque el modelo cortó su turno sin escribir;
+al reintentar el hijo, la épica llegó a `DONE`.
