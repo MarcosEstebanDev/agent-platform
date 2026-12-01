@@ -95,6 +95,8 @@ model AgentRun {
   iterations   Int       @default(0)
   inputTokens  Int       @default(0) @map("input_tokens")
   outputTokens Int       @default(0) @map("output_tokens")
+  /// Tokens por modelo, como JSON (backlog #20). Null en corridas viejas.
+  usageByModel String?   @map("usage_by_model")
   error        String?
 
   events   AgentEvent[]

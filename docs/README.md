@@ -45,6 +45,7 @@ Una spec puede describir algo que todavía no existe; un ADR nunca.
 | [0029](adr/0029-janitor-por-instancia.md) | Cada janitor barre solo los sandboxes de su instancia | Aceptada |
 | [0030](adr/0030-techos-de-salida-y-turno-mudo.md) | Toda salida de tool tiene techo, y un turno mudo no cuenta como terminado | Aceptada |
 | [0031](adr/0031-publico-empresas.md) | La plataforma es para equipos de desarrollo y consultoras, no para devs individuales | Aceptada |
+| [0032](adr/0032-costo-por-ticket.md) | El costo se calcula por modelo, a precio de lista | Aceptada |
 
 ## Comportamiento (Spec)
 

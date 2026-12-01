@@ -35,6 +35,12 @@ export interface LlmResponse {
   toolCalls: LlmToolCall[];
   stopReason: LlmStopReason;
   usage: { input: number; output: number };
+  /**
+   * Qué modelo contestó de verdad. Con respaldos (ADR 0017) puede no ser el
+   * principal, y el costo depende de cuál fue (backlog #20). Sin esto, se
+   * toma el modelName del puerto.
+   */
+  model?: string;
 }
 
 /**

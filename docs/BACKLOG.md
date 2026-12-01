@@ -15,7 +15,6 @@ Leyenda: 🔴 bug · 🟡 deuda o límite conocido · 🟢 feature · 📐 solo 
 | # | Ítem | Por qué | Origen |
 |---|---|---|---|
 | 10 | 🟡 Cerrar el eval de código existente: volver a correr `legacy-mover` en los 3 modos, con cuota | Decide si el Reviewer y QA se prenden por default. Primer caso donde el Developer falla solo (spec 009, eval 3) | Specs 008 y 009 |
-| 20 | 🟢 **Costo por ticket** en USD (tokens × precio por modelo), por épica y por mes | Es lo primero que pregunta quien paga, y la métrica "costo por ticket en DONE" de NEGOCIO.md | ADR 0031 |
 
 ## Siguiente — la épica multi-cliente (obligatoria para el público definido)
 
@@ -63,3 +62,4 @@ Una consultora sin aislación entre clientes no puede usar la plataforma.
 | 7 | Motivos de rechazo acumulados (máximo 5) | 2026-12-01 |
 | 8 | 🔴 `PrismaTicketRepository.transition` valida la lista blanca, verificado contra Postgres | 2026-12-01 |
 | 9 | 🔴 Groq 400 `Parsing failed`: ya estaba resuelto desde el PR #9 (`ea4bb2a`) | 2026-11-28 |
+| 20 | 💰 Costo por ticket, épica y mes, por modelo y a precio de lista ([ADR 0032](adr/0032-costo-por-ticket.md)), verificado con una corrida real | 2026-12-01 |

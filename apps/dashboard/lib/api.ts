@@ -164,6 +164,43 @@ export function getEpic(id: string): Promise<EpicView> {
   return get<EpicView>(`/tickets/${id}/children`);
 }
 
+/** Costo en USD a precio de lista (backlog #20, ADR 0032). */
+export interface Cost {
+  usd: number;
+  /** Hay corridas viejas sin desglose por modelo: se estimaron. */
+  estimated: boolean;
+  unpriced: string[];
+}
+
+export interface TicketCost extends Cost {
+  runs: Array<{ runId: string; usd: number; estimated: boolean }>;
+  children: Array<{ ticketId: string; title: string; usd: number }>;
+}
+
+export interface MonthCost extends Cost {
+  month: string;
+  tickets: Array<{ ticketId: string; title: string; usd: number; runs: number }>;
+}
+
+export function getTicketCost(id: string): Promise<TicketCost> {
+  return get<TicketCost>(`/tickets/${id}/cost`);
+}
+
+export function getMonthCost(month?: string): Promise<MonthCost> {
+  return get<MonthCost>(`/costs${month ? `?month=${month}` : ''}`);
+}
+
+/** "US$0.0041": con 4 decimales, porque una corrida cuesta centavos. */
+export function formatUsd(usd: number): string {
+  return `US${usd.toFixed(usd >= 1 ? 2 : 4)}`;
+}
+
+/** Cómo se muestra un costo: con "≈" si es estimado y aviso si faltan precios. */
+export function costLabel(cost: Cost): string {
+  const base = `${cost.estimated ? '≈ ' : ''}${formatUsd(cost.usd)}`;
+  return cost.unpriced.length ? `${base} (sin precio: ${cost.unpriced.join(', ')})` : base;
+}
+
 export function listRuns(ticketId: string): Promise<AgentRun[]> {
   return get<AgentRun[]>(`/tickets/${ticketId}/runs`);
 }

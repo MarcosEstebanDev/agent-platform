@@ -165,11 +165,26 @@ export interface AgentRunContext {
   role?: AgentRole;
 }
 
+/** Tokens por modelo: con respaldos y roles, una corrida usa varios (backlog #20). */
+export type UsageByModel = Record<string, { input: number; output: number }>;
+
+/** Suma el uso de `from` en `into` (roles de una misma corrida). Devuelve `into`. */
+export function mergeUsage(into: UsageByModel, from: UsageByModel | undefined): UsageByModel {
+  for (const [model, u] of Object.entries(from ?? {})) {
+    const acc = (into[model] ??= { input: 0, output: 0 });
+    acc.input += u.input;
+    acc.output += u.output;
+  }
+  return into;
+}
+
 export interface AgentResult {
   reason: AgentStopReason;
   budget?: ExceededBudget;
   iterations: number;
   usage: { input: number; output: number };
+  /** El mismo uso, separado por el modelo que contestó cada llamada. */
+  usageByModel?: UsageByModel;
   transcript: LlmMessage[];
   /**
    * Los argumentos de la `finishTool` del rol, si la llamó (el veredicto
@@ -232,6 +247,7 @@ export class AgentRunner {
       { role: 'user', content: task },
     ];
     const usage = { input: 0, output: 0 };
+    const byModel: UsageByModel = {};
     const startedAt = this.now();
     let nudged = false;
     let silenceNudged = false;
@@ -240,7 +256,7 @@ export class AgentRunner {
       // El corte por tiempo se chequea ANTES de gastar otra llamada, no despues:
       // no tiene sentido pagar un request cuyo resultado ya no se va a usar.
       if (this.now() - startedAt >= this.budget.maxWallClockMs) {
-        return this.cutByBudget('wall_clock', i - 1, usage, messages, onEvent, role.name);
+        return this.cutByBudget('wall_clock', i - 1, usage, messages, onEvent, role.name, byModel);
       }
 
       let res: LlmResponse;
@@ -259,6 +275,10 @@ export class AgentRunner {
       }
       usage.input += res.usage.input;
       usage.output += res.usage.output;
+      const who = res.model ?? this.llm.modelName;
+      const acc = (byModel[who] ??= { input: 0, output: 0 });
+      acc.input += res.usage.input;
+      acc.output += res.usage.output;
 
       messages.push({
         role: 'assistant',
@@ -314,6 +334,7 @@ export class AgentRunner {
           reason: 'completed',
           iterations: i,
           usage,
+          usageByModel: byModel,
           transcript: messages,
           ...(role.finishTool ? { output } : {}),
         };
@@ -322,7 +343,7 @@ export class AgentRunner {
       // Se chequea despues del corte por 'completed': si el agente ya termino,
       // haber pasado el techo de tokens no convierte un exito en una falla.
       if (usage.input + usage.output >= this.budget.maxTokens) {
-        return this.cutByBudget('tokens', i, usage, messages, onEvent, role.name);
+        return this.cutByBudget('tokens', i, usage, messages, onEvent, role.name, byModel);
       }
 
       // El protocolo exige una respuesta por CADA tool call. Si falta una,
@@ -334,7 +355,7 @@ export class AgentRunner {
         // venga despues en la misma respuesta ya no importa.
         if (role.finishTool && call.name === role.finishTool) {
           onEvent({ type: 'done', reason: 'completed', role: role.name });
-          return { reason: 'completed', iterations: i, usage, transcript: messages, output: call.arguments };
+          return { reason: 'completed', iterations: i, usage, usageByModel: byModel, transcript: messages, output: call.arguments };
         }
 
         const output = await this.executeTool(role, call.name, call.arguments, unread, onEvent);
@@ -359,6 +380,7 @@ export class AgentRunner {
       reason: 'max_iterations',
       iterations: this.budget.maxIterations,
       usage,
+      usageByModel: byModel,
       transcript: messages,
     };
   }
@@ -374,9 +396,10 @@ export class AgentRunner {
     transcript: LlmMessage[],
     onEvent: (event: AgentEvent) => void,
     role: RoleName,
+    usageByModel: UsageByModel = {},
   ): AgentResult {
     onEvent({ type: 'done', reason: 'budget_exceeded', budget, role });
-    return { reason: 'budget_exceeded', budget, iterations, usage, transcript };
+    return { reason: 'budget_exceeded', budget, iterations, usage, usageByModel, transcript };
   }
 
   /**

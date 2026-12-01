@@ -109,6 +109,7 @@ export class OpenAiCompatibleAdapter implements LlmPort {
         input: data.usage?.prompt_tokens ?? 0,
         output: data.usage?.completion_tokens ?? 0,
       },
+      model: this.modelName,
     };
   }
 

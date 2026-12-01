@@ -1,15 +1,26 @@
 import { StatusBadge } from '@/components/badges';
 import { PlanDecision } from '@/components/plan-decision';
 import { PlanEditor } from '@/components/plan-editor';
-import type { EpicView, Ticket } from '@/lib/api';
+import { formatUsd, type EpicView, type Ticket } from '@/lib/api';
 
 /**
  * La épica (ADR 0028): el plan del Tech Lead y, una vez aprobado, sus hijos
  * con su estado. Los hijos encadenados muestran de quién dependen: su PR sale
  * sobre la rama de esa dependencia.
  */
-export function EpicPanel({ epic, view, owner }: { epic: Ticket; view: EpicView; owner: boolean }) {
+export function EpicPanel({
+  epic,
+  view,
+  owner,
+  childCosts = [],
+}: {
+  epic: Ticket;
+  view: EpicView;
+  owner: boolean;
+  childCosts?: Array<{ ticketId: string; usd: number }>;
+}) {
   const byId = new Map(view.children.map((c) => [c.id, c]));
+  const costOf = new Map(childCosts.map((c) => [c.ticketId, c.usd]));
   const done = view.children.filter((c) => c.status === 'DONE').length;
 
   return (
@@ -29,6 +40,7 @@ export function EpicPanel({ epic, view, owner }: { epic: Ticket; view: EpicView;
                   <li key={c.id} style={{ marginBottom: 8 }}>
                     <a href={`/tickets/${c.id}`}>{c.title}</a> <StatusBadge status={c.status} />
                     {dep ? <span className="card-meta"> · depende de “{dep.title}”</span> : null}
+                    {costOf.get(c.id) ? <span className="card-meta"> · {formatUsd(costOf.get(c.id)!)}</span> : null}
                     {c.prUrl ? (
                       <span className="card-meta">
                         {' · '}

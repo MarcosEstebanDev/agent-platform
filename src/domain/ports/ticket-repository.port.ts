@@ -1,6 +1,6 @@
 import type { DateRange, StatusTransition } from '../ticket-calendar.js';
 import type { Ticket, TicketDelivery, TicketStatus, TicketKind } from '../ticket.js';
-import type { AgentEvent } from '../agent-runner.js';
+import type { AgentEvent, UsageByModel } from '../agent-runner.js';
 import type { TicketHistoryEvent } from '../ticket-history.js';
 import type { WorkspaceExport } from './sandbox.port.js';
 
@@ -25,6 +25,8 @@ export interface AgentRunSummary {
   iterations: number;
   inputTokens: number;
   outputTokens: number;
+  /** Tokens por modelo (backlog #20). Falta en corridas viejas: su costo es estimado. */
+  usageByModel?: UsageByModel;
   error?: string;
 }
 
@@ -41,6 +43,7 @@ export interface AgentRunRecord {
   inputTokens: number;
   outputTokens: number;
   error: string | null;
+  usageByModel: UsageByModel | null;
 }
 
 export interface AgentEventRecord {
@@ -176,6 +179,9 @@ export interface TicketRepositoryPort {
   getRunArtifact(runId: string): Promise<StoredArtifact | null>;
 
   listRuns(ticketId: string): Promise<AgentRunRecord[]>;
+
+  /** Corridas que arrancaron en `[from, to)`: el costo del mes (backlog #20). */
+  listRunsStartedBetween(range: DateRange): Promise<AgentRunRecord[]>;
 
   /** Historia del ticket paginada por `id`. `after` es exclusivo. */
   listTicketEvents(

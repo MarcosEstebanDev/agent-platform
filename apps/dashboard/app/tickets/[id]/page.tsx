@@ -6,13 +6,16 @@ import { RunsPanel } from '@/components/runs-panel';
 import { TicketConsole } from '@/components/ticket-console';
 import {
   ApiUnreachableError,
+  costLabel,
   getEpic,
   getTicket,
+  getTicketCost,
   isRunnable,
   listRuns,
   type AgentRun,
   type EpicView,
   type Ticket,
+  type TicketCost,
 } from '@/lib/api';
 
 import { viewerIsOwner } from '@/lib/session';
@@ -26,12 +29,15 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
   let runs: AgentRun[] = [];
   let epic: EpicView | null = null;
   let parent: Ticket | null = null;
+  let cost: TicketCost | null = null;
 
   try {
     ticket = await getTicket(id);
     runs = await listRuns(id);
     if (ticket.kind === 'EPIC') epic = await getEpic(id);
     if (ticket.parentId) parent = await getTicket(ticket.parentId);
+    // El costo no puede romper la página: si la API vieja no lo tiene, no se muestra.
+    cost = await getTicketCost(id).catch(() => null);
   } catch (err) {
     if (err instanceof ApiUnreachableError) {
       return (
@@ -62,6 +68,15 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
           <p className="card-meta">
             {ticket.kind === 'EPIC' ? 'Épica · ' : ''}
             {ticket.id} · creado {new Date(ticket.createdAt).toLocaleString('es')}
+            {cost && cost.runs.length + cost.children.length > 0 ? (
+              <>
+                {' · '}
+                <span title={cost.estimated ? 'Estimado: hay corridas anteriores al desglose por modelo' : 'A precio de lista'}>
+                  costo {costLabel(cost)}
+                  {ticket.kind === 'EPIC' && cost.children.length ? ' (con los hijos)' : ''}
+                </span>
+              </>
+            ) : null}
             {parent ? (
               <>
                 {' · hijo de '}
@@ -78,7 +93,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
         </div>
       </div>
 
-      {epic ? <EpicPanel epic={ticket} view={epic} owner={owner} /> : null}
+      {epic ? <EpicPanel epic={ticket} view={epic} owner={owner} childCosts={cost?.children ?? []} /> : null}
 
       <h2>Qué está pasando</h2>
       <TicketConsole ticketId={ticket.id} status={ticket.status} />
