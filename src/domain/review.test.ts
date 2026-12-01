@@ -12,8 +12,19 @@ test('un veredicto valido con comentarios se respeta', () => {
   assert.deepEqual(r.comments, [{ path: 'src/math.js', comment: 'divide(1, 0) tiene que lanzar' }]);
 });
 
-test('pedir cambios sin decir cuales no frena el trabajo: cuenta como aprobado', () => {
-  assert.equal(parseReview({ verdict: 'request_changes', summary: 'meh', comments: [] }).verdict, 'approve');
+test('pedir cambios sin decir nada no frena el trabajo: cuenta como aprobado', () => {
+  assert.equal(parseReview({ verdict: 'request_changes', summary: '', comments: [] }).verdict, 'approve');
+  assert.equal(parseReview({ verdict: 'request_changes', summary: '   ' }).verdict, 'approve');
+});
+
+test('pedir cambios con resumen y sin comentarios sigue siendo pedir cambios (ADR 0027)', () => {
+  // El caso real de la demo del 2026-12-01: antes quedaba como "aprobado".
+  const summary = 'El código no cumple completamente la tarea. Falta implementar toRoman y fromRoman.';
+  const r = parseReview({ verdict: 'request_changes', summary });
+  assert.equal(r.verdict, 'request_changes');
+  assert.deepEqual(r.comments, []);
+  // Al Developer le llega el resumen: es lo que hay que corregir.
+  assert.match(reviewFeedback(r), /Falta implementar toRoman y fromRoman/);
 });
 
 test('un veredicto inventado o argumentos rotos no rompen nada', () => {

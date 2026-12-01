@@ -6,7 +6,7 @@ import {
   type LlmToolDefinition,
 } from './ports/llm.port.js';
 import type { SandboxPort } from './ports/sandbox.port.js';
-import type { QaFailure } from './qa.js';
+import type { QaFailure, QaTestFile } from './qa.js';
 import type { ReviewComment, ReviewVerdict } from './review.js';
 import { DEVELOPER, SEED_ORIGINAL, type AgentRole, type RoleName } from './roles.js';
 import { workspaceRelative } from './workspace.js';
@@ -50,7 +50,19 @@ export type AgentEvent =
       cause?: 'review' | 'qa';
     }
   /** QA entregó sus tests de aceptación (ADR 0026). Sin el código: el Developer no los ve. */
-  | { type: 'qa_tests'; files: string[]; summary: string; missing?: boolean }
+  | {
+      type: 'qa_tests';
+      files: string[];
+      summary: string;
+      missing?: boolean;
+      /**
+       * El contenido, para reusarlo en el próximo intento del ticket en vez
+       * de pagarle a QA otra vez (ADR 0027). Nunca llega al Developer ni al PR.
+       */
+      tests?: QaTestFile[];
+      /** Son los tests de un intento anterior: QA no corrió esta vez. */
+      reused?: boolean;
+    }
   /** Resultado de los tests de QA sobre el trabajo del Developer en una ronda. */
   | {
       type: 'qa';
@@ -81,6 +93,11 @@ export type AgentEvent =
   | {
       type: 'done';
       reason: AgentStopReason;
+      /**
+       * Qué rol terminó. Con fases, cada rol emite su 'done' y la corrida
+       * sigue: sin esto, la consola decía "corrida terminada" en cada uno.
+       */
+      role?: RoleName;
       /** Cual de los tres presupuestos se agoto. Solo en 'budget_exceeded'. */
       budget?: ExceededBudget;
     }
@@ -200,7 +217,7 @@ export class AgentRunner {
       // El corte por tiempo se chequea ANTES de gastar otra llamada, no despues:
       // no tiene sentido pagar un request cuyo resultado ya no se va a usar.
       if (this.now() - startedAt >= this.budget.maxWallClockMs) {
-        return this.cutByBudget('wall_clock', i - 1, usage, messages, onEvent);
+        return this.cutByBudget('wall_clock', i - 1, usage, messages, onEvent, role.name);
       }
 
       let res: LlmResponse;
@@ -252,7 +269,7 @@ export class AgentRunner {
           continue;
         }
 
-        onEvent({ type: 'done', reason: 'completed' });
+        onEvent({ type: 'done', reason: 'completed', role: role.name });
         return {
           reason: 'completed',
           iterations: i,
@@ -265,7 +282,7 @@ export class AgentRunner {
       // Se chequea despues del corte por 'completed': si el agente ya termino,
       // haber pasado el techo de tokens no convierte un exito en una falla.
       if (usage.input + usage.output >= this.budget.maxTokens) {
-        return this.cutByBudget('tokens', i, usage, messages, onEvent);
+        return this.cutByBudget('tokens', i, usage, messages, onEvent, role.name);
       }
 
       // El protocolo exige una respuesta por CADA tool call. Si falta una,
@@ -276,7 +293,7 @@ export class AgentRunner {
         // La tool que entrega el resultado del rol cierra el turno: lo que
         // venga despues en la misma respuesta ya no importa.
         if (role.finishTool && call.name === role.finishTool) {
-          onEvent({ type: 'done', reason: 'completed' });
+          onEvent({ type: 'done', reason: 'completed', role: role.name });
           return { reason: 'completed', iterations: i, usage, transcript: messages, output: call.arguments };
         }
 
@@ -297,7 +314,7 @@ export class AgentRunner {
       }
     }
 
-    onEvent({ type: 'done', reason: 'max_iterations' });
+    onEvent({ type: 'done', reason: 'max_iterations', role: role.name });
     return {
       reason: 'max_iterations',
       iterations: this.budget.maxIterations,
@@ -316,8 +333,9 @@ export class AgentRunner {
     usage: { input: number; output: number },
     transcript: LlmMessage[],
     onEvent: (event: AgentEvent) => void,
+    role: RoleName,
   ): AgentResult {
-    onEvent({ type: 'done', reason: 'budget_exceeded', budget });
+    onEvent({ type: 'done', reason: 'budget_exceeded', budget, role });
     return { reason: 'budget_exceeded', budget, iterations, usage, transcript };
   }
 

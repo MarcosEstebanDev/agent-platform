@@ -214,6 +214,14 @@ export function narrateRunEvent(run: RunInfo, n: number, ev: RunEvent): ConsoleL
       if (p.missing || files === 0) {
         return [{ ...base, icon: '🧪', text: 'QA no dejó tests de aceptación: se sigue sin ellos', tone: 'warn' }];
       }
+      if (p.reused) {
+        return [{
+          ...base,
+          icon: '🧪',
+          text: `Se reusan los ${files} ${files === 1 ? 'archivo' : 'archivos'} de tests de QA del intento anterior (QA no corre otra vez)`,
+          tone: 'muted',
+        }];
+      }
       const summary = p.summary ? `: ${clip(String(p.summary))}` : '';
       return [{
         ...base,
@@ -314,10 +322,18 @@ export function narrateRunEvent(run: RunInfo, n: number, ev: RunEvent): ConsoleL
 
     case 'done': {
       const reason = String(p.reason ?? '');
+      const extra = p.budget ? ` (${String(p.budget)})` : '';
+      // Con fases, cada rol emite su 'done' y la corrida sigue: lo que
+      // termina es el turno del rol, no la corrida. Trazas viejas no traen rol.
+      const who = ROLE_LABEL[String(p.role ?? '')];
+      if (who) {
+        return reason === 'completed'
+          ? [{ ...base, icon: '🏁', text: `${who.name} ${who.done}`, tone: 'muted' }]
+          : [{ ...base, icon: '🛑', text: `${who.name}: se cortó (${reason}${extra})`, tone: 'fail' }];
+      }
       if (reason === 'completed') {
         return [{ ...base, icon: '🏁', text: `Corrida ${n} terminada: el agente da la tarea por hecha`, tone: 'ok' }];
       }
-      const extra = p.budget ? ` (${String(p.budget)})` : '';
       return [{ ...base, icon: '🛑', text: `Corrida ${n} cortada: ${reason}${extra}`, tone: 'fail' }];
     }
 
@@ -325,6 +341,13 @@ export function narrateRunEvent(run: RunInfo, n: number, ev: RunEvent): ConsoleL
       return [{ ...base, icon: '•', text: ev.type, tone: 'muted' }];
   }
 }
+
+/** Cómo se nombra el fin del turno de cada rol (ADR 0022 y 0026). */
+const ROLE_LABEL: Record<string, { name: string; done: string }> = {
+  developer: { name: 'El Developer', done: 'da su parte por hecha' },
+  qa: { name: 'QA', done: 'terminó de escribir sus tests' },
+  reviewer: { name: 'El Reviewer', done: 'terminó la revisión' },
+};
 
 /** Arranque y cierre de cada corrida, que no son eventos de la traza. */
 export function narrateRun(run: RunInfo, n: number): ConsoleLine[] {

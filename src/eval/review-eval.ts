@@ -96,7 +96,7 @@ async function runCase(name: string, mode: Mode, archive: Uint8Array, ref: strin
     }
     if (e.type === 'qa_tests') console.log(`    qa_tests ${e.files.length} archivo(s)`);
     if (e.type === 'phase' || e.type === 'review' || e.type === 'done' || e.type === 'finish_nudged') {
-      console.log(`    ${e.type}${'role' in e ? ` ${e.role}#${e.round}` : ''}${label ? ` ${label}` : ''}${'reason' in e ? ` ${e.reason}` : ''}`);
+      console.log(`    ${e.type}${e.type === 'phase' ? ` ${e.role}#${e.round}` : e.type === 'done' && e.role ? ` ${e.role}` : ''}${label ? ` ${label}` : ''}${'reason' in e ? ` ${e.reason}` : ''}`);
     }
   };
 

@@ -27,7 +27,9 @@ devuelve al Developer.
 | Reviewer aprueba | PR, con "Revisión: Ronda 1: aprobado" en el cuerpo |
 | Reviewer pide cambios | Developer ronda 2 con los comentarios, Reviewer ronda 2 |
 | Tope de rondas con cambios pendientes | PR igual, comentarios en el cuerpo; CI decide |
-| Reviewer no llama a `submit_review` | Cuenta como aprobado, evento `review` con `missing` |
+| Reviewer no llama a `submit_review` | Cuenta como aprobado, evento `review` con `missing` (ADR 0024: si escribió prosa, pide cambios) |
+| Reviewer pide cambios con resumen y sin comentarios | Sigue siendo pedir cambios; el resumen va al Developer (ADR 0027) |
+| Reviewer pide cambios sin resumen ni comentarios | Cuenta como aprobado |
 | Developer cortado por presupuesto | No hay review |
 | Reviewer pide `bash` | No se ejecuta: error de tool |
 | `REVIEW_ENABLED` apagado | La corrida de siempre, sin fases |

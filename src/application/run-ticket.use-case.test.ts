@@ -1164,3 +1164,42 @@ test('QA y Reviewer juntos: QA primero, después la revisión', async () => {
   assert.ok(result.ok);
   assert.deepEqual(qaTrail(tickets), ['qa#1', 'qa_tests:1', 'developer#1', 'qa#1:0', 'reviewer#1']);
 });
+
+// ─── ADR 0027: los tests de QA se reusan entre intentos del ticket ──────────
+
+test('QA guarda el contenido de sus tests en la traza, para el próximo intento', async () => {
+  const { tickets, useCase } = buildWithQa([submitQa(), textResponse('listo')], [[]]);
+  tickets.seed('BACKLOG');
+
+  await useCase.execute('T-1');
+
+  const qaTests = tickets.events.map((e) => e.event).find((e) => e.type === 'qa_tests');
+  assert.ok(qaTests && qaTests.type === 'qa_tests');
+  assert.deepEqual(qaTests.tests, [{ path: QA_FILE, content: QA_SECRET }]);
+});
+
+test('en el reintento se reusan los tests del intento anterior: QA no corre ni gasta tokens', async () => {
+  // Solo el Developer en el guion: si QA corriera, consumiria la respuesta.
+  const { tickets, sandboxes, seen, useCase } = buildWithQa([textResponse('listo')], [[]]);
+  tickets.seed('ASSIGNED');
+  const previous = await tickets.startRun({ ticketId: 'T-1', model: 'spy' });
+  await tickets.appendEvent(previous.id, 0, {
+    type: 'qa_tests',
+    files: [QA_FILE],
+    summary: 'del intento 1',
+    tests: [{ path: QA_FILE, content: 'TEST-DEL-INTENTO-1' }],
+  });
+  await tickets.finishRun(previous.id, { outcome: 'completed', iterations: 1, inputTokens: 1, outputTokens: 1 });
+
+  const result = await useCase.execute('T-1');
+
+  assert.ok(result.ok);
+  assert.equal(seen.length, 1, 'una sola llamada al LLM: la del Developer');
+  assert.deepEqual(qaTrail(tickets).filter((t) => !t.startsWith('qa#1:')), ['qa_tests:1', 'qa_tests:1', 'developer#1']);
+  const reused = tickets.events.map((e) => e.event).filter((e) => e.type === 'qa_tests').at(-1);
+  assert.ok(reused && reused.type === 'qa_tests' && reused.reused === true);
+  // Se corrieron los tests viejos, no unos nuevos.
+  const writes = sandboxes.created[0]!.writes.map((w) => w.content);
+  assert.ok(writes.includes('TEST-DEL-INTENTO-1'));
+  assert.doesNotMatch(seen[0]!, /TEST-DEL-INTENTO-1/, 'el Developer sigue sin verlos');
+});

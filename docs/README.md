@@ -40,6 +40,7 @@ Una spec puede describir algo que todavía no existe; un ADR nunca.
 | [0024](adr/0024-la-revision-en-prosa-no-se-pierde.md) | La revisión en prosa no se pierde | Aceptada |
 | [0025](adr/0025-worker-local-contra-railway.md) | El worker corre en una máquina con Docker, contra la base y la cola de Railway | Aceptada |
 | [0026](adr/0026-qa-escribe-antes-y-a-ciegas.md) | QA escribe los tests antes del código, y el Developer no los ve | Aceptada |
+| [0027](adr/0027-lo-que-mostro-la-demo-de-qa.md) | Lo que mostró la primera demo con QA y Reviewer juntos | Aceptada |
 
 ## Comportamiento (Spec)
 

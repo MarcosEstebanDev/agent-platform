@@ -7,6 +7,7 @@ import type {
   TicketRepositoryPort,
 } from '../domain/ports/ticket-repository.port.js';
 import { composeTask, type Ticket } from '../domain/ticket.js';
+import type { QaTestFile } from '../domain/qa.js';
 import { describeWorkspace } from '../domain/workspace.js';
 import {
   DEFAULT_QA,
@@ -210,6 +211,7 @@ export class RunTicketUseCase {
         startedAt: runStartedAt,
         review: this.review,
         qa: this.qa,
+        previousAcceptance: this.qa.enabled ? await this.previousAcceptance(claimed.id, run.id) : undefined,
         task: composeTask(claimed.task, claimed.gateFeedback, workspace),
         ticketTask: claimed.task,
         seededFiles: seeded.files,
@@ -279,6 +281,32 @@ export class RunTicketUseCase {
     }
     const latest = (await this.tickets.findById(claimed.id)) ?? claimed;
     return { ok: true, ticket: latest, runId: run.id, summary, artifact, delivery };
+  }
+
+  /**
+   * Los tests de QA del intento anterior más reciente del ticket (ADR 0027).
+   * Best-effort: si no se pueden leer, QA corre otra vez, que es lo de antes.
+   */
+  private async previousAcceptance(ticketId: string, currentRunId: string): Promise<QaTestFile[] | undefined> {
+    try {
+      const runs = (await this.tickets.listRuns(ticketId)).filter((r) => r.id !== currentRunId);
+      // El repo real las da de la más nueva a la más vieja; no se asume.
+      runs.sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
+      for (const run of runs) {
+        const events = await this.tickets.listEvents(run.id, { limit: 500 });
+        const qa = events.find((e) => e.type === 'qa_tests');
+        const tests = (qa?.payload as { tests?: unknown } | undefined)?.tests;
+        if (Array.isArray(tests) && tests.length > 0) {
+          return tests.filter(
+            (t): t is QaTestFile =>
+              typeof t === 'object' && t !== null && typeof t.path === 'string' && typeof t.content === 'string',
+          );
+        }
+      }
+    } catch {
+      /* sin tests previos: QA escribe de cero */
+    }
+    return undefined;
   }
 
   /**

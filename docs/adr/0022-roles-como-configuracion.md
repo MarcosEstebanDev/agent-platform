@@ -56,7 +56,8 @@ developer#1 ─▶ reviewer#1 ─┬─ approve ──────────�
   filtra; no puede trabar el trabajo. *(Modificado por el
   [ADR 0024](0024-la-revision-en-prosa-no-se-pierde.md): si no llama a
   `submit_review` pero escribió una revisión, ahora cuenta como pedido de
-  cambios.)*
+  cambios. Y por el [ADR 0027](0027-lo-que-mostro-la-demo-de-qa.md): pedir
+  cambios con resumen y sin comentarios sigue siendo pedir cambios.)*
 - Con el tope de rondas, el PR se abre igual y lleva los comentarios
   pendientes. **DONE lo sigue decidiendo CI** (ADR 0007).
 
