@@ -44,12 +44,13 @@ export async function createTicket(
   if (!(await viewerIsOwner())) return { error: DEMO };
   const title = String(formData.get('title') ?? '').trim();
   const task = String(formData.get('task') ?? '').trim();
+  const kind = formData.get('epic') ? 'EPIC' : 'TASK';
 
   if (!title || !task) return { error: 'Titulo y tarea son obligatorios.' };
 
   let ticket: Ticket;
   try {
-    const res = await post('/tickets', { title, task });
+    const res = await post('/tickets', { title, task, kind });
     if (!res.ok) return { error: `La API respondio ${res.status}: ${await res.text()}` };
     ticket = (await res.json()) as Ticket;
   } catch (err) {
@@ -82,6 +83,61 @@ export async function runTicket(
     return { error: mensaje(err) };
   }
 
+  revalidatePath(`/tickets/${id}`);
+  revalidatePath('/');
+  return {};
+}
+
+/** Una persona aprueba el plan del Tech Lead: se crean y arrancan los hijos (ADR 0028). */
+export async function approvePlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  return planDecision(String(formData.get('id') ?? ''), 'approve');
+}
+
+/**
+ * Una persona corrige el plan antes de aprobarlo (backlog #5). Los campos
+ * vienen como sub-<i>-key/title/task/dependsOn/remove; la API valida el plan
+ * igual que el del Tech Lead.
+ */
+export async function editPlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  if (!(await viewerIsOwner())) return { error: DEMO };
+  const id = String(formData.get('id') ?? '');
+  const count = Number(formData.get('count') ?? 0);
+  const subtickets = [];
+  for (let i = 0; i < count; i++) {
+    if (formData.get(`sub-${i}-remove`)) continue;
+    const dependsOn = String(formData.get(`sub-${i}-dependsOn`) ?? '').trim();
+    subtickets.push({
+      key: String(formData.get(`sub-${i}-key`) ?? ''),
+      title: String(formData.get(`sub-${i}-title`) ?? '').trim(),
+      task: String(formData.get(`sub-${i}-task`) ?? '').trim(),
+      ...(dependsOn ? { dependsOn } : {}),
+    });
+  }
+  try {
+    const res = await post(`/tickets/${id}/plan`, { summary: String(formData.get('summary') ?? ''), subtickets });
+    if (!res.ok) return { error: `El plan no es válido: ${await res.text()}` };
+  } catch (err) {
+    return { error: mensaje(err) };
+  }
+  revalidatePath(`/tickets/${id}`);
+  return {};
+}
+
+/** Una persona rechaza el plan: el Tech Lead vuelve a planificar con el motivo. */
+export async function rejectPlan(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const feedback = String(formData.get('feedback') ?? '').trim();
+  if (!feedback) return { error: 'Decí por qué lo rechazás: es lo que va a leer el Tech Lead.' };
+  return planDecision(String(formData.get('id') ?? ''), 'reject', feedback);
+}
+
+async function planDecision(id: string, decision: 'approve' | 'reject', feedback?: string): Promise<ActionState> {
+  if (!(await viewerIsOwner())) return { error: DEMO };
+  try {
+    const res = await post(`/tickets/${id}/plan/${decision}`, feedback ? { feedback } : undefined);
+    if (!res.ok) return { error: `La API respondio ${res.status}: ${await res.text()}` };
+  } catch (err) {
+    return { error: mensaje(err) };
+  }
   revalidatePath(`/tickets/${id}`);
   revalidatePath('/');
   return {};

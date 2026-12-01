@@ -1,5 +1,5 @@
 import type { DateRange, StatusTransition } from '../ticket-calendar.js';
-import type { Ticket, TicketDelivery, TicketStatus } from '../ticket.js';
+import type { Ticket, TicketDelivery, TicketStatus, TicketKind } from '../ticket.js';
 import type { AgentEvent } from '../agent-runner.js';
 import type { TicketHistoryEvent } from '../ticket-history.js';
 import type { WorkspaceExport } from './sandbox.port.js';
@@ -87,10 +87,25 @@ export interface StoredArtifact extends WorkspaceExport {
  * cambio. Un caso de uso no puede olvidarse de contarlo, y si el cambio no se
  * aplica (compare-and-set perdido) tampoco queda historia falsa.
  */
+/** Lo que hace falta para crear un ticket. Sin `kind`, es un TASK suelto. */
+export interface NewTicket {
+  title: string;
+  task: string;
+  kind?: TicketKind;
+  /** Hijos de una épica (ADR 0028). */
+  parentId?: string;
+  dependsOnId?: string;
+}
+
 export interface TicketRepositoryPort {
-  create(input: { title: string; task: string }): Promise<Ticket>;
+  create(input: NewTicket): Promise<Ticket>;
   findById(id: string): Promise<Ticket | null>;
   list(status?: TicketStatus): Promise<Ticket[]>;
+
+  /** Los hijos de una épica, en el orden en que se crearon (ADR 0028). */
+  listChildren(parentId: string): Promise<Ticket[]>;
+  /** Guarda el plan del Tech Lead (JSON). No cambia el estado. */
+  savePlan(id: string, plan: string): Promise<Ticket | null>;
 
   /**
    * Los tickets con actividad en el rango (creados antes de `to` y tocados

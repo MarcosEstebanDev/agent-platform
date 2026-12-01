@@ -177,6 +177,9 @@ export class OpenPullRequestUseCase {
     };
     const commitMessage = `TICKET-${ticket.id}: ${ticket.title}\n\nCorrida ${run.id} (${run.model})`;
     let branch = ticket.branch;
+    // Un hijo encadenado de una épica va contra la rama de su dependencia
+    // (ADR 0028): el PR muestra solo su cambio, no el de la dependencia.
+    const base = ticket.baseBranch ?? this.config.base;
 
     // Con la rama ya guardada, la pregunta es si ESTA corrida ya esta
     // commiteada, no si hay PR:
@@ -188,7 +191,7 @@ export class OpenPullRequestUseCase {
 
     try {
       if (branch === null) {
-        branch = await this.pushNewBranch(ticket.id, commitMessage, changes);
+        branch = await this.pushNewBranch(ticket.id, base, commitMessage, changes);
         // Se guarda YA, antes del PR. Es lo que permite reintentar el PR sin
         // reejecutar al agente.
         await this.tickets.updateDelivery(ticket.id, { branch, deliveredRunId: run.id });
@@ -196,7 +199,7 @@ export class OpenPullRequestUseCase {
         await this.vcs.commitFiles({
           repo: this.config.repo,
           branch,
-          base: this.config.base,
+          base,
           message: commitMessage,
           ...changes,
           createOnly: false,
@@ -223,7 +226,7 @@ export class OpenPullRequestUseCase {
         (await this.vcs.openPullRequest({
           repo: this.config.repo,
           branch,
-          base: this.config.base,
+          base,
           title: ticket.title,
           body: buildPullRequestBody({
             ticket,
@@ -262,6 +265,7 @@ export class OpenPullRequestUseCase {
   /** `feature/TICKET-<id>`, y si ya existe y no es nuestra, `-2`, `-3`... */
   private async pushNewBranch(
     ticketId: string,
+    base: string,
     commitMessage: string,
     changes: { files: CommitFile[]; deletions: string[]; parent?: string },
   ): Promise<string> {
@@ -272,7 +276,7 @@ export class OpenPullRequestUseCase {
         await this.vcs.commitFiles({
           repo: this.config.repo,
           branch,
-          base: this.config.base,
+          base,
           message: commitMessage,
           ...changes,
           createOnly: true,

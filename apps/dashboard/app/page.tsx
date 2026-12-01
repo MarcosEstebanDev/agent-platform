@@ -59,7 +59,10 @@ export default async function Home() {
                     href={`/tickets/${ticket.id}`}
                     key={ticket.id}
                   >
-                    <div className="card-title">{ticket.title}</div>
+                    <div className="card-title">
+                      {ticket.kind === 'EPIC' ? '🧭 ' : ticket.parentId ? '↳ ' : ''}
+                      {ticket.title}
+                    </div>
                     <div className="card-meta">
                       {ticket.id.slice(0, 8)} · {formatoRelativo(ticket.updatedAt)}
                       {ticket.prNumber ? ` · PR #${ticket.prNumber}` : ''}

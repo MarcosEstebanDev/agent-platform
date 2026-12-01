@@ -20,6 +20,7 @@ import type {
  * nombre (`agent-sbx-*`) alcanzaría para encontrarlos, pero no para saber
  * cuáles siguen trabajando.
  */
+import { INSTANCE_LABEL } from './instance.js';
 export const RUN_LABEL = 'agent-platform.run';
 
 /** Directorios que nunca son "el trabajo del agente": se podan por nombre, a
@@ -47,6 +48,11 @@ export interface DockerSandboxOptions {
    * trabajando — y lo que la base no puede juzgar, no se barre.
    */
   runId?: string;
+  /**
+   * Instancia de la plataforma dueña del container (ADR 0029). Va como label
+   * junto al runId: el janitor de otra instancia no lo toca.
+   */
+  instance?: string;
   /**
    * `lockfile`: si el repo sembrado trae `package-lock.json`, se instala con
    * red y la red se corta antes del agente (ADR 0020). `off`: no se instala.
@@ -90,8 +96,9 @@ export class DockerSandbox implements SandboxPort {
    * true, nada de lo que pide el agente se ejecuta: falla cerrado.
    */
   private installNetwork = false;
-  private readonly opts: Omit<Required<DockerSandboxOptions>, 'runId'> & {
+  private readonly opts: Omit<Required<DockerSandboxOptions>, 'runId' | 'instance'> & {
     runId?: string;
+    instance?: string;
   };
 
   constructor(options: DockerSandboxOptions = {}) {
@@ -102,6 +109,7 @@ export class DockerSandbox implements SandboxPort {
       cpus: options.cpus ?? '2',
       timeoutMs: options.timeoutMs ?? 120_000,
       runId: options.runId,
+      instance: options.instance,
       install: options.install ?? 'off',
       installTimeoutMs: options.installTimeoutMs ?? 300_000,
       workspaceTimeoutMs: options.workspaceTimeoutMs ?? 300_000,
@@ -132,6 +140,7 @@ export class DockerSandbox implements SandboxPort {
         'run', '-d', '--rm',
         '--name', name,
         ...(this.opts.runId ? ['--label', `${RUN_LABEL}=${this.opts.runId}`] : []),
+        ...(this.opts.instance ? ['--label', `${INSTANCE_LABEL}=${this.opts.instance}`] : []),
         '--network', network,
         '--memory', this.opts.memory,
         '--cpus', this.opts.cpus,

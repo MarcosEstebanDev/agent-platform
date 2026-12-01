@@ -13,3 +13,7 @@ export const GITHUB_CONFIG = Symbol('GITHUB_CONFIG');
 export const OPEN_PULL_REQUEST = Symbol('OPEN_PULL_REQUEST');
 export const EVALUATE_GATES = Symbol('EVALUATE_GATES');
 export const TICKET_CALENDAR = Symbol('TICKET_CALENDAR');
+export const RECONCILE_EPIC = Symbol('RECONCILE_EPIC');
+export const APPROVE_EPIC_PLAN = Symbol('APPROVE_EPIC_PLAN');
+export const REJECT_EPIC_PLAN = Symbol('REJECT_EPIC_PLAN');
+export const EDIT_EPIC_PLAN = Symbol('EDIT_EPIC_PLAN');

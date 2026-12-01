@@ -5,6 +5,7 @@ import type { LlmPort } from './domain/ports/llm.port.js';
 import { FallbackLlmAdapter } from './infrastructure/llm/fallback.adapter.js';
 import { OpenAiCompatibleAdapter } from './infrastructure/llm/openai-compatible.adapter.js';
 import { DockerSandboxFactory } from './infrastructure/sandbox/docker-sandbox.factory.js';
+import { instanceIdFor } from './infrastructure/sandbox/instance.js';
 
 /**
  * Lectura de configuracion, en un solo lugar.
@@ -68,7 +69,13 @@ export function buildSandboxFactory(): DockerSandboxFactory {
     // Mismo criterio al reves: solo 'off' exacto apaga la instalacion (ADR 0020).
     install: process.env.SANDBOX_INSTALL === 'off' ? 'off' : 'lockfile',
     installTimeoutMs: readInt('SANDBOX_INSTALL_TIMEOUT_MS'),
+    instance: sandboxInstance(),
   });
+}
+
+/** La instancia dueña de los sandboxes de este proceso (ADR 0029). */
+export function sandboxInstance(): string {
+  return instanceIdFor(process.env.DATABASE_URL, process.env.SANDBOX_INSTANCE);
 }
 
 /**
@@ -213,4 +220,15 @@ export function readQaConfig(): { enabled: boolean; maxRounds: number; llm?: Llm
         }
       : {}),
   };
+}
+
+/** Modelo propio del Tech Lead (backlog #6, ADR 0028). Sin TECH_LEAD_LLM_MODEL, el de siempre. */
+export function readTechLeadLlm(): LlmPort | undefined {
+  const model = process.env.TECH_LEAD_LLM_MODEL;
+  if (!model) return undefined;
+  return new OpenAiCompatibleAdapter({
+    baseUrl: process.env.TECH_LEAD_LLM_BASE_URL ?? requireEnv('LLM_BASE_URL'),
+    apiKey: process.env.TECH_LEAD_LLM_API_KEY ?? requireEnv('LLM_API_KEY'),
+    model,
+  });
 }

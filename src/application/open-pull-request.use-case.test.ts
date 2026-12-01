@@ -386,3 +386,21 @@ test('preflight conserva el tipo del error, tachado', async () => {
     return true;
   });
 });
+
+// ─── Épicas: PRs encadenados (ADR 0028) ─────────────────────────────────────
+
+test('un hijo encadenado abre el PR contra la rama de su dependencia, no contra main', async () => {
+  const { tickets, vcs, useCase, runId } = await build();
+  tickets.patch('T-1', { baseBranch: 'feature/TICKET-area' });
+
+  const result = await useCase.execute('T-1', runId);
+
+  assert.equal(result.ok, true);
+  assert.equal(vcs.pullRequests[0]!.base, 'feature/TICKET-area');
+});
+
+test('sin rama base, el PR va contra la base del repo como siempre', async () => {
+  const { vcs, useCase, runId } = await build();
+  await useCase.execute('T-1', runId);
+  assert.equal(vcs.pullRequests[0]!.base, 'main');
+});

@@ -10,6 +10,7 @@ import type {
   StoredArtifact,
   TicketEventRecord,
   TicketRepositoryPort,
+  NewTicket,
 } from '../../domain/ports/ticket-repository.port.js';
 import { deliveryEvent, type TicketHistoryEvent } from '../../domain/ticket-history.js';
 import type {
@@ -17,12 +18,17 @@ import type {
   WorkspaceExport,
   WorkspaceFile,
 } from '../../domain/ports/sandbox.port.js';
-import type { Ticket, TicketDelivery, TicketStatus } from '../../domain/ticket.js';
+import {
+  assertTransition,
+  type Ticket,
+  type TicketDelivery,
+  type TicketStatus,
+} from '../../domain/ticket.js';
 
 export class PrismaTicketRepository implements TicketRepositoryPort {
   constructor(private readonly prisma: PrismaClient) {}
 
-  async create(input: { title: string; task: string }): Promise<Ticket> {
+  async create(input: NewTicket): Promise<Ticket> {
     return this.prisma.$transaction(async (tx) => {
       const ticket = await tx.ticket.create({ data: input });
       await record(tx, ticket.id, { type: 'created', title: input.title });
@@ -32,6 +38,15 @@ export class PrismaTicketRepository implements TicketRepositoryPort {
 
   async findById(id: string): Promise<Ticket | null> {
     return this.prisma.ticket.findUnique({ where: { id } });
+  }
+
+  async listChildren(parentId: string): Promise<Ticket[]> {
+    return this.prisma.ticket.findMany({ where: { parentId }, orderBy: { createdAt: 'asc' } });
+  }
+
+  async savePlan(id: string, plan: string): Promise<Ticket | null> {
+    const { count } = await this.prisma.ticket.updateMany({ where: { id }, data: { plan } });
+    return count === 0 ? null : this.prisma.ticket.findUnique({ where: { id } });
   }
 
   async listActiveBetween(
@@ -78,6 +93,10 @@ export class PrismaTicketRepository implements TicketRepositoryPort {
     expectedFrom: TicketStatus,
     to: TicketStatus,
   ): Promise<Ticket | null> {
+    // La lista blanca la aplicaba solo el repo de los tests: en producción,
+    // un caso de uso con un bug podía hacer una transición prohibida sin que
+    // nada lo frenara. Lanza ANTES de tocar la base.
+    assertTransition(expectedFrom, to);
     return this.prisma.$transaction(async (tx) => {
       const { count } = await tx.ticket.updateMany({
         where: { id, status: expectedFrom },

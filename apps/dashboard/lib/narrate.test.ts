@@ -205,3 +205,26 @@ test('el fin del turno de cada rol no se narra como el fin de la corrida', () =>
   // Trazas de antes del rol en 'done': como siempre.
   assert.match(done({ reason: 'completed' }).text, /Corrida 1 terminada/);
 });
+
+test('el Tech Lead y su plan se narran (ADR 0028)', () => {
+  const ev = (type: 'phase' | 'plan', payload: Record<string, unknown>) =>
+    narrateRunEvent(RUN, 1, { seq: 1, type, payload, at: AT })[0]!;
+
+  assert.match(ev('phase', { role: 'tech_lead', round: 1 }).text, /Tech Lead lee el repo y parte la épica/);
+  const ok = ev('plan', { ok: true, subtickets: 3, summary: 'área, perímetro y validaciones' });
+  assert.match(ok.text, /propone 3 tickets: área, perímetro/);
+  assert.equal(ok.tone, 'ok');
+  const bad = ev('plan', { ok: false, subtickets: 0, summary: '', reason: 'depende de "9"' });
+  assert.match(bad.text, /Plan inválido: depende de "9"/);
+  assert.equal(bad.tone, 'fail');
+});
+
+test('los estados de la épica se narran: plan, aprobación, rechazo y DONE por los hijos', () => {
+  const st = (from: string, to: string) =>
+    narrateHistory({ id: 1, type: 'status_changed', payload: { from, to }, at: AT })[0]!.text;
+  assert.match(st('IN_PROGRESS', 'PLANNED'), /espera que una persona lo apruebe/);
+  assert.match(st('PLANNED', 'DELEGATED'), /tickets hijos están trabajando/);
+  assert.match(st('PLANNED', 'ASSIGNED'), /Plan rechazado/);
+  assert.match(st('DELEGATED', 'DONE'), /todos los tickets hijos terminaron/);
+  assert.match(st('CHECKS_PASSED', 'DONE'), /CI aprobó/);
+});

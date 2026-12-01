@@ -1,10 +1,13 @@
 import { Worker, type Job } from 'bullmq';
+import { EnqueueTicketUseCase } from '../application/enqueue-ticket.use-case.js';
+import { ReconcileEpicUseCase } from '../application/epic.use-case.js';
 import { EvaluateGatesUseCase } from '../application/evaluate-gates.use-case.js';
 import { OpenPullRequestUseCase } from '../application/open-pull-request.use-case.js';
 import { ReapStaleRunsUseCase } from '../application/reap-stale-runs.use-case.js';
 import { RunTicketUseCase } from '../application/run-ticket.use-case.js';
 import { SweepOrphanSandboxesUseCase } from '../application/sweep-orphan-sandboxes.use-case.js';
 import { readQaConfig,
+  readTechLeadLlm,
   readReviewConfig,
   buildLlm,
   buildSandboxFactory,
@@ -13,6 +16,7 @@ import { readQaConfig,
   readGatesConfig,
   readGitHubConfig,
   readInt,
+  sandboxInstance,
 } from '../config.js';
 import { GitHubRestAdapter } from '../infrastructure/github/github-rest.adapter.js';
 import {
@@ -85,17 +89,28 @@ const runTicket = new RunTicketUseCase(
   readExportOptions(),
   readReviewConfig(),
   readQaConfig(),
+  readTechLeadLlm(),
 );
 const reaper = new ReapStaleRunsUseCase(tickets, staleAfterMs);
 const janitor = new SweepOrphanSandboxesUseCase(
   tickets,
-  new DockerSandboxJanitor(),
+  new DockerSandboxJanitor(sandboxInstance()),
   orphanGraceMs,
 );
 // Cola propia para reencolar los rechazos de CI: el ciclo de correccion
 // vuelve a pasar por la cola, igual que cualquier corrida.
 const requeue = new BullMqQueueAdapter(redisUrl);
-const gates = new EvaluateGatesUseCase(tickets, gitHub, requeue, readGatesConfig(github.repo));
+// Épicas (ADR 0028): cuando un hijo termina, se encolan los hermanos que
+// dependían de él y la épica se pone al día.
+const epics = new ReconcileEpicUseCase(tickets, new EnqueueTicketUseCase(tickets, requeue));
+const gates = new EvaluateGatesUseCase(
+  tickets,
+  gitHub,
+  requeue,
+  readGatesConfig(github.repo),
+  Date.now,
+  (ticketId) => epics.afterChildChanged(ticketId),
+);
 
 // La conexion se construye aca y se cierra aca: BullMQ no cierra las que no creo.
 const connection = redisConnection(redisUrl);
@@ -123,7 +138,10 @@ const worker = new Worker<RunTicketJobData>(
       `  ${result.ticket.status}  ${result.summary.iterations} iteraciones  ` +
         `${result.summary.inputTokens + result.summary.outputTokens} tokens`,
     );
-    if (result.artifact.error) {
+    // Una épica no deja código (ADR 0028): su trabajo es el plan.
+    if (result.ticket.kind === 'EPIC') {
+      // nada que rescatar
+    } else if (result.artifact.error) {
       console.warn(`  ! no se pudo rescatar el workspace: ${result.artifact.error}`);
     } else {
       console.log(
@@ -131,6 +149,11 @@ const worker = new Worker<RunTicketJobData>(
           `${result.artifact.bytes} bytes${result.artifact.truncated ? ' (truncado)' : ''}`,
       );
     }
+    if (result.ticket.status === 'PLANNED') {
+      console.log('  plan listo: una persona tiene que aprobarlo (POST /tickets/:id/plan/approve)');
+    }
+    // Un hijo que falló en la corrida (sin PR) también mueve a su épica.
+    if (result.ticket.parentId) await epics.afterChildChanged(result.ticket.id).catch(() => undefined);
     if (result.delivery?.ok) {
       console.log(`  PR #${result.delivery.pullRequest.number}: ${result.delivery.pullRequest.url}`);
     } else if (result.delivery) {
@@ -181,6 +204,11 @@ const sweep = setInterval(() => {
 // la API puede tener replicas y el barrido no necesita correr N veces. Si
 // igual corre dos veces, cada paso es compare-and-set y el segundo no hace nada.
 const gatesPoll = setInterval(() => {
+  // Respaldo de los avisos a las épicas: cualquier camino que no avise
+  // (un FAILED del reaper, un webhook perdido) se levanta acá.
+  void epics.sweep().catch((err: unknown) => {
+    console.error('[epics] fallo el barrido:', err instanceof Error ? err.message : err);
+  });
   void gates
     .evaluatePending()
     .then((results) => {
@@ -204,7 +232,10 @@ console.log(`  modelo:       ${llm.modelName}`);
 const qa = readQaConfig();
 console.log(`  qa:           ${qa.enabled ? `activo, hasta ${qa.maxRounds} corrida(s)${qa.llm ? `, con ${qa.llm.modelName}` : ''} (ADR 0026)` : 'apagado (QA_ENABLED=true lo prende)'}`);
 }
+const techLead = readTechLeadLlm();
+console.log(`  tech lead:    ${techLead ? techLead.modelName : 'el mismo modelo (TECH_LEAD_LLM_MODEL lo cambia)'}`);
 console.log(`  concurrencia: ${concurrency}`);
+console.log(`  instancia:    ${sandboxInstance()} (el janitor solo barre sus sandboxes, ADR 0029)`);
 console.log(`  reaper:       cada ${reaperIntervalMs / 1000}s, umbral ${staleAfterMs / 1000}s`);
 console.log(`  repo:         ${github.repo} (base ${github.base})`);
 console.log(`  gates:        poller cada ${gatesPollMs / 1000}s\n`);

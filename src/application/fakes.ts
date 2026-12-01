@@ -27,6 +27,7 @@ import type {
   StoredArtifact,
   TicketEventRecord,
   TicketRepositoryPort,
+  NewTicket,
 } from '../domain/ports/ticket-repository.port.js';
 import { deliveryEvent, type TicketHistoryEvent } from '../domain/ticket-history.js';
 import { OpenPullRequestUseCase } from './open-pull-request.use-case.js';
@@ -84,6 +85,11 @@ export class FakeTicketRepository implements TicketRepositoryPort {
       title: 'test',
       task: 'hacer algo',
       status,
+      kind: 'TASK',
+      parentId: null,
+      dependsOnId: null,
+      baseBranch: null,
+      plan: null,
       branch: null,
       prNumber: null,
       prUrl: null,
@@ -115,9 +121,16 @@ export class FakeTicketRepository implements TicketRepositoryPort {
     return run;
   }
 
-  async create(input: { title: string; task: string }): Promise<Ticket> {
+  async create(input: NewTicket): Promise<Ticket> {
     const seeded = this.seed('BACKLOG', `T-${this.tickets.size + 1}`);
-    const ticket = { ...seeded, title: input.title, task: input.task };
+    const ticket: Ticket = {
+      ...seeded,
+      title: input.title,
+      task: input.task,
+      kind: input.kind ?? 'TASK',
+      parentId: input.parentId ?? null,
+      dependsOnId: input.dependsOnId ?? null,
+    };
     this.tickets.set(ticket.id, ticket);
     this.record(ticket.id, { type: 'created', title: input.title });
     return ticket;
@@ -136,6 +149,24 @@ export class FakeTicketRepository implements TicketRepositoryPort {
 
   async findById(id: string): Promise<Ticket | null> {
     return this.tickets.get(id) ?? null;
+  }
+
+  async listChildren(parentId: string): Promise<Ticket[]> {
+    return [...this.tickets.values()].filter((t) => t.parentId === parentId);
+  }
+
+  async savePlan(id: string, plan: string): Promise<Ticket | null> {
+    const t = this.tickets.get(id);
+    if (!t) return null;
+    const next = { ...t, plan, updatedAt: new Date(this.now()) };
+    this.tickets.set(id, next);
+    return next;
+  }
+
+  /** Para los tests: cambia campos sin pasar por la máquina de estados. */
+  patch(id: string, fields: Partial<Ticket>): void {
+    const t = this.tickets.get(id);
+    if (t) this.tickets.set(id, { ...t, ...fields });
   }
 
   async list(status?: TicketStatus): Promise<Ticket[]> {
@@ -457,7 +488,7 @@ export class FakeVcs implements VcsPort {
     string,
     Array<{ message: string; files: CommitFile[]; deletions: string[]; parent?: string }>
   >();
-  readonly pullRequests: Array<PullRequestRef & { branch: string; title: string; body: string }> =
+  readonly pullRequests: Array<PullRequestRef & { branch: string; base?: string; title: string; body: string }> =
     [];
   readonly accessChecks: string[] = [];
   private prCounter = 0;
@@ -535,7 +566,7 @@ export class FakeVcs implements VcsPort {
     }
     const number = ++this.prCounter + 40;
     const pr = { number, url: `https://github.test/pr/${number}` };
-    this.pullRequests.push({ ...pr, branch: input.branch, title: input.title, body: input.body });
+    this.pullRequests.push({ ...pr, branch: input.branch, base: input.base, title: input.title, body: input.body });
     return pr;
   }
 }

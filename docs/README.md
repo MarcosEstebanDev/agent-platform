@@ -41,6 +41,8 @@ Una spec puede describir algo que todavía no existe; un ADR nunca.
 | [0025](adr/0025-worker-local-contra-railway.md) | El worker corre en una máquina con Docker, contra la base y la cola de Railway | Aceptada |
 | [0026](adr/0026-qa-escribe-antes-y-a-ciegas.md) | QA escribe los tests antes del código, y el Developer no los ve | Aceptada |
 | [0027](adr/0027-lo-que-mostro-la-demo-de-qa.md) | Lo que mostró la primera demo con QA y Reviewer juntos | Aceptada |
+| [0028](adr/0028-epicas-con-plan-aprobado.md) | Épicas: el Tech Lead propone un plan, una persona lo aprueba, y los hijos encadenan sus PRs | Aceptada |
+| [0029](adr/0029-janitor-por-instancia.md) | Cada janitor barre solo los sandboxes de su instancia | Aceptada |
 
 ## Comportamiento (Spec)
 
@@ -55,6 +57,7 @@ Una spec puede describir algo que todavía no existe; un ADR nunca.
 | [007](specs/007-dependencias-sin-red.md) | Dependencias sin darle red al agente | 3c | Implementada |
 | [008](specs/008-reviewer.md) | Reviewer antes del PR | 4a | Implementada |
 | [009](specs/009-qa.md) | QA: tests de aceptación que el Developer no ve | 4b | Implementada |
+| [010](specs/010-tech-lead.md) | Tech Lead: épicas partidas en tickets | 4c | Implementada |
 
 ## Cómo leer esto
 
