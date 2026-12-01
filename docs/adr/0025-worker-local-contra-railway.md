@@ -28,7 +28,8 @@ solo del poller de 60 s del worker.
 Verificado el 2026-12-01: se creó un ticket por la API pública, el worker
 local lo tomó y abrió el PR #14 en el playground. CI falló, el webhook
 `check_suite` llegó (202) y en 2 s el ticket volvió a la cola con los logs
-de CI como feedback, sin esperar al poller.
+de CI como feedback, sin esperar al poller. El segundo intento pasó CI y el
+webhook lo cerró en `DONE`.
 
 ## Consecuencias
 
